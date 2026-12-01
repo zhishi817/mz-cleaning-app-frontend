@@ -1,3 +1,5 @@
+import { pickTaskRouteIdFromNoticeData } from '../../lib/noticeTaskTarget'
+import { exactFollowupRouteId } from '../../lib/workTaskDetailPolicy'
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
@@ -12,7 +14,7 @@ import { isNoticeMediaReferenceEligible, resolveNoticeMediaContext } from '../..
 import type { NoticesStackParamList } from '../../navigation/RootNavigator'
 import { useI18n } from '../../lib/i18n'
 import { getAuthToken, getStoredUser } from '../../lib/authStorage'
-import { markInboxNotificationsRead } from '../../lib/api'
+import { getFollowupWorkTask, markInboxNotificationsRead, rememberFollowupNavigationReceipt } from '../../lib/api'
 import { isTaskManagerUser, roleNamesOf } from '../../lib/roles'
 import { findWorkTaskItemByAnyId, requestWorkTasksRefresh } from '../../lib/workTasksStore'
 import { actionDisabledReasonText, navigationForWorkTaskEntry, preferredNoticeActionForTask } from '../../lib/workTaskActions'
@@ -74,18 +76,6 @@ function addDays(date: Date, days: number) {
   return next
 }
 
-function pickTaskRouteIdFromNoticeData(data0: any) {
-  const data = data0 && typeof data0 === 'object' ? data0 : {}
-  const taskIds = Array.isArray((data as any).task_ids) ? (data as any).task_ids : []
-  const firstTaskId = String(taskIds[0] || '').trim()
-  if (firstTaskId) return firstTaskId
-  const taskId = String((data as any).task_id || '').trim()
-  if (taskId) return taskId
-  const entity = String((data as any).entity || '').trim()
-  const entityId = String((data as any).entityId || (data as any).entity_id || '').trim()
-  if ((entity === 'cleaning_task' || entity === 'work_task') && entityId) return entityId
-  return ''
-}
 
 export default function NoticeDetailScreen(props: Props) {
   const { t } = useI18n()
@@ -207,18 +197,34 @@ export default function NoticeDetailScreen(props: Props) {
       const existingTask = findWorkTaskItemByAnyId(taskRouteId)
       const baseDateRaw = String((noticeData as any)?.date || (noticeData as any)?.task_date || existingTask?.scheduled_date || (existingTask as any)?.date || '').slice(0, 10)
       const parsedBase = /^\d{4}-\d{2}-\d{2}$/.test(baseDateRaw) ? new Date(`${baseDateRaw}T00:00:00`) : new Date()
-      if (token && userId) {
+      const view = isTaskManagerUser(storedUser) ? 'all' : 'mine'
+      const exactId = exactFollowupRouteId(taskRouteId, existingTask)
+      let exactTask = null
+      if (token && userId && exactId) {
+        try {
+          const result = await getFollowupWorkTask(token, exactId, view)
+          if (!result) {
+            Alert.alert('任务不可查看', '任务不存在或你已没有查看权限。')
+            return
+          }
+          exactTask = { ...result, date: String(result.work_record_date || result.scheduled_date || '').slice(0, 10) }
+          rememberFollowupNavigationReceipt(token, exactId, view, result)
+        } catch (error: any) {
+          if (error?.code !== 'WORK_TASK_DETAIL_UNSUPPORTED') throw error
+        }
+      }
+      if (!exactTask && token && userId) {
         await requestWorkTasksRefresh({
           token,
           userId,
           date_from: formatDateKey(addDays(parsedBase, -7)),
-          date_to: formatDateKey(addDays(parsedBase, 60)),
-          view: isTaskManagerUser(storedUser) ? 'all' : 'mine',
+          date_to: formatDateKey(addDays(parsedBase, view === 'all' ? 23 : 60)),
+          view,
           mode: 'force',
           reason: 'notice_detail_task_navigation',
         })
       }
-      const task = findWorkTaskItemByAnyId(taskRouteId) || existingTask
+      const task = exactTask || findWorkTaskItemByAnyId(taskRouteId) || existingTask
       const activeRole = String((storedUser as any)?.role || '').trim().toLowerCase()
       if (!task) {
         props.navigation.navigate('TaskDetail', { id: taskRouteId })

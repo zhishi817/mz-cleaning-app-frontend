@@ -3,6 +3,7 @@ jest.mock('./api', () => ({
   ApiError: class ApiError extends Error {},
   completePropertyFeedbackProject: jest.fn(),
   getDeepCleaningRecoveryContext: jest.fn(),
+  checkDeepCleaningRecordCompletionAccess: jest.fn(async () => undefined),
   listDeepCleaningExecutors: jest.fn(async () => [{ id: 'actual-cleaner', name: 'Fixture cleaner' }]),
   recordDeepCleaningCompletion: jest.fn(async () => ({ ok: true, id: 'deep-atomic-fixture', workflow_status: 'pending_review' })),
   createPropertyFeedbackBatch: jest.fn(),
@@ -899,30 +900,43 @@ test('keeps the original file when thumbnail generation fails after sync', async
 })
 
 
-test('deep completed feedback persists actual executor and retries one atomic report identity', async () => {
+test('deep completed feedback denies before transfer, retains evidence and retries the same canonical report', async () => {
   const api = require('./api')
   api.saveInspectionPhotos.mockResolvedValue({ ok: true })
   api.saveRestockProof.mockResolvedValue({ ok: true })
+  api.checkDeepCleaningRecordCompletionAccess.mockRejectedValueOnce(new Error('当前账号不能从检查反馈直接登记深清完工。照片和文字已保留。'))
   api.recordDeepCleaningCompletion.mockRejectedValueOnce(new Error('network unavailable')).mockResolvedValue({ ok: true, id: '11111111-1111-4111-8111-111111111111', workflow_status: 'pending_review' })
   const queue = require('./inspectionPanelSubmitQueue') as typeof import('./inspectionPanelSubmitQueue')
   require('./mediaCaptureIdentity').setMediaCaptureSession('fixture-owner', 'fixture-token')
   const taskId = 'deep-atomic-queue'
+  const before = [1, 2, 3].map((i) => `file:///fixture-before-${i}.jpg`)
+  const after = [1, 2, 3].map((i) => `file:///fixture-after-${i}.jpg`)
+  const remote = (uri: string) => `cleaning/${uri.split('/').pop()}`
+  api.uploadCleaningMedia.mockImplementation(async (_token: string, file: { uri: string }) => ({ key: remote(file.uri), url: remote(file.uri) }))
   await queue.saveInspectionPanelDraftBatch({ task_id: taskId, cleaning_task_id: `cleaning-${taskId}`, snapshot: {
-    ...baseSnapshot(taskId), owner_user_id: 'fixture-owner', feedback: { task_id: taskId, updated_at: '', kind: 'deep_cleaning', maintenanceDrafts: [], dailyDrafts: [], deepCleaningDrafts: [{
-      clientId: 'deep-client', client_item_id: 'deep-client', area: 'kitchen', detail: 'fixture deep', media: ['cleaning/before.jpg'], submitAsCompleted: true,
-      completionNote: '', completionAfterPhotos: ['cleaning/after.jpg'], completionStartedAt: null, completionEndedAt: null,
+    ...baseSnapshot(taskId), deep_completion_source_task_id: 'fixture-cleaning-source', owner_user_id: 'fixture-owner', feedback: { task_id: taskId, updated_at: '', kind: 'deep_cleaning', maintenanceDrafts: [], dailyDrafts: [], photo_meta: Object.fromEntries([...before,...after].map((uri) => [uri,{captured_by_user_id:'fixture-owner'}])), deepCleaningDrafts: [{
+      clientId: 'deep-client', client_item_id: 'deep-client', area: 'kitchen', detail: 'fixture deep', media: before, submitAsCompleted: true,
+      completionNote: '', completionAfterPhotos: after, completionStartedAt: null, completionEndedAt: null,
       completionAssigneeId: 'actual-cleaner', completionRecordId: '11111111-1111-4111-8111-111111111111',
     }] },
   } })
   await queue.submitInspectionPanelBatch(taskId)
   await queue.processInspectionPanelSubmitQueue('fixture-token', 'fixture-owner')
+  expect(api.checkDeepCleaningRecordCompletionAccess).toHaveBeenCalledWith('fixture-token', 'property-1', 'fixture-cleaning-source')
+  expect(api.uploadCleaningMedia).not.toHaveBeenCalled()
+  expect(api.saveInspectionPhotos).not.toHaveBeenCalled()
+  expect(api.recordDeepCleaningCompletion).not.toHaveBeenCalled()
+  expect((await queue.getInspectionPanelBatch(taskId))?.last_error).toContain('照片和文字已保留')
+  expect((await queue.getInspectionPanelBatch(taskId))?.snapshot.feedback?.deepCleaningDrafts[0].completionAfterPhotos).toEqual(after)
+  await queue.processInspectionPanelSubmitQueue('fixture-token', 'fixture-owner')
   expect(api.createPropertyFeedbackBatch).not.toHaveBeenCalled()
   expect(api.completePropertyFeedbackProject).not.toHaveBeenCalled()
   expect((await queue.getInspectionPanelBatch(taskId))?.snapshot.feedback?.deepCleaningDrafts[0].completionAssigneeId).toBe('actual-cleaner')
   await queue.processInspectionPanelSubmitQueue('fixture-token', 'fixture-owner')
+  expect(api.uploadCleaningMedia).toHaveBeenCalledTimes(6)
   expect(api.recordDeepCleaningCompletion).toHaveBeenCalledTimes(2)
   expect(api.recordDeepCleaningCompletion.mock.calls[0][1]).toEqual(api.recordDeepCleaningCompletion.mock.calls[1][1])
-  expect(api.recordDeepCleaningCompletion.mock.calls[1][1]).toMatchObject({ assigneeId: 'actual-cleaner', operationId: 'deep-report-11111111-1111-4111-8111-111111111111', sourceTaskId: taskId, beforePhotos: ['cleaning/before.jpg'], afterPhotos: ['cleaning/after.jpg'] })
+  expect(api.recordDeepCleaningCompletion.mock.calls[1][1]).toMatchObject({ assigneeId: 'actual-cleaner', operationId: 'deep-report-11111111-1111-4111-8111-111111111111', sourceTaskId: 'fixture-cleaning-source', beforePhotos: before.map(remote), afterPhotos: after.map(remote) })
   expect((await queue.getInspectionPanelBatch(taskId))?.status).toBe('synced')
 })
 

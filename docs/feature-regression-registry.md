@@ -567,3 +567,9 @@
 - **最后验证:** `mobile/CRL-20261109-001`, 2026-11-09, deterministic history-first draft regression failed before the fix and passed after it; final selected focused and complete check:ci evidence is recorded in the current Release Attempt, using OS deny-all-network and inherited Node preloader; native verification NOT RUN. Historical source evidence belongs to `mobile/CRL-20261107-001` and is not final candidate evidence.
 - **相关 CRL:** `mobile/CRL-20261109-001`, paired `root/CRL-20261107-001`; historical Mobile source `mobile/CRL-20261107-001`.
 - **Non-protection scope:** financial DTO redaction and DB lock enforcement are backend boundaries; web preview does not prove physical device behavior.
+
+## FR-P1-TSK-15 — Exact follow-up reads and stable task-list return
+
+- A canonical deep-cleaning, maintenance or supplies route resolves exactly one task on the paired backend. A known inaccessible task must not reappear through a second broad request. Unsupported older servers and unconverted routes have explicitly scoped compatibility paths.
+- An already synced, clean and realtime-connected task list remains on the same account, projection and date range when the user returns. Business-day rollover, real-time reconciliation and manual refresh are not bypassed.
+- Regression: `src/lib/workTaskDetailPolicy.test.ts`, existing task-action and task-store suites; paired Dev/mobile notification, mutation receipt, physical Android/iOS and weak-network acceptance still required before rollout.

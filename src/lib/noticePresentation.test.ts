@@ -171,3 +171,34 @@ test('key photo and issue notifications expose actor and issue details', () => {
   expect(issue.content).toContain('问题详情：洗手盆下方持续滴水')
   expect(issue.images).toEqual(['https://example.com/issue-1.jpg', 'https://example.com/issue-2.jpg'])
 })
+
+test('MZ-130 legacy time update does not borrow cached turnover keys, date or guest note', () => {
+  const store = require('./workTasksStore')
+  store.findWorkTaskItemByAnyId.mockReturnValueOnce({
+    property: { code: 'Test130' }, scheduled_date: '2026-11-26', keys_required: 2,
+    guest_special_request: '退房客人的备注',
+  }).mockReturnValueOnce({
+    scheduled_date: '2026-11-26', keys_required: 2, guest_special_request: '退房客人的备注',
+  })
+  const result = getPresentedNotice(notice({
+    content: '入住时间：4pm（原：3pm）',
+    data: {
+      kind: 'cleaning_task_manager_fields_updated', entity: 'cleaning_task',
+      entityId: 'checkout', task_ids: ['arrival'], keys_required: null,
+    },
+  }))
+  expect(result.content).toContain('入住时间：3pm → 4pm')
+  expect(result.content).not.toMatch(/钥匙要求|退房客人的备注|2026-11-26/)
+})
+
+test('MZ-130 shows explicit note clear without restoring unrelated context', () => {
+  const result = getPresentedNotice(notice({
+    content: '客人需求：已清空（原：本订单备注）',
+    data: {
+      kind: 'cleaning_task_manager_fields_updated', changed_task_id: 'arrival',
+      task_date: '2026-11-27', guest_special_request: null, keys_required: 2,
+    },
+  }))
+  expect(result.content).toContain('客人需求：本订单备注 → 已清空')
+  expect(result.content).not.toContain('钥匙要求')
+})

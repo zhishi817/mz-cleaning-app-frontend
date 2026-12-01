@@ -20,6 +20,12 @@ jest.mock('../../lib/workTasksStore', () => ({
   requestWorkTasksRefresh: jest.fn(async () => {}),
 }))
 
+jest.mock('../../lib/api', () => ({
+  ...jest.requireActual('../../lib/api'),
+  getFollowupWorkTask: jest.fn(),
+  rememberFollowupNavigationReceipt: jest.fn(),
+}))
+
 jest.mock('../../lib/authStorage', () => ({
   getAuthToken: jest.fn(async () => 't1'),
   getStoredUser: jest.fn(async () => mockStoredUser),
@@ -596,7 +602,7 @@ test('schedule-manage custom role opens the persistent review notice in manager 
     await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('ManagerDailyTask', { taskId: 'w-topology-review' }))
     expect(requestWorkTasksRefresh).toHaveBeenCalledWith(expect.objectContaining({
       date_from: '2026-11-23',
-      date_to: '2027-01-29',
+      date_to: '2026-12-23',
       view: 'all',
       reason: 'notice_detail_task_navigation',
     }))
@@ -665,5 +671,39 @@ test('guest-ready notice detail returns customer service to the original manager
     mockWorkTask = null
     mockStoredUser.role = previousRole
     mockStoredUser.roles = previousRoles
+  }
+})
+
+test.each([['admin', 'all'], ['cleaner', 'mine']])('cold %s notice opens one follow-up without changing the active task list', async (role, view) => {
+  const api = jest.requireMock('../../lib/api')
+  const store = jest.requireMock('../../lib/workTasksStore')
+  const previousUser = { ...mockStoredUser }
+  const id = 'property_deep_cleaning:fixture-notice'
+  const task = { id, source_type: 'property_deep_cleaning', task_kind: 'deep_cleaning', scheduled_date: '2026-11-30', available_actions: [] }
+  mockStoredUser.role = role
+  mockStoredUser.roles = [role]
+  mockWorkTask = null
+  api.getFollowupWorkTask.mockReset().mockResolvedValue(task)
+  api.rememberFollowupNavigationReceipt.mockClear()
+  store.requestWorkTasksRefresh.mockClear()
+  await initNoticesStore()
+  await upsertNotices([{
+    id: 'detail-exact-notice', type: 'update', title: '深度清洁待处理', summary: '测试通知', content: '测试通知',
+    createdAt: '2026-11-30T01:00:00Z', unread: true,
+    data: { action: 'open_task', task_id: `work_task:${id}` },
+  }], { replace: true })
+  const navigation = { setOptions: jest.fn(), canGoBack: () => true, goBack: jest.fn(), navigate: jest.fn() }
+  try {
+    const ui = render(<I18nProvider><NoticeDetailScreen navigation={navigation as any}
+      route={{ key: 'notice-detail-exact', name: 'NoticeDetail', params: { id: 'detail-exact-notice' } } as any} /></I18nProvider>)
+    await waitFor(() => expect(ui.getByText('查看任务')).toBeTruthy())
+    fireEvent.press(ui.getByText('查看任务'))
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('TaskDetail', { id }))
+    expect(api.getFollowupWorkTask).toHaveBeenCalledTimes(1)
+    expect(api.getFollowupWorkTask).toHaveBeenCalledWith('t1', id, view)
+    expect(api.rememberFollowupNavigationReceipt).toHaveBeenCalledWith('t1', id, view, task)
+    expect(store.requestWorkTasksRefresh).not.toHaveBeenCalled()
+  } finally {
+    Object.assign(mockStoredUser, previousUser)
   }
 })

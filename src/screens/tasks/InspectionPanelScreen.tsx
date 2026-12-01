@@ -1,4 +1,5 @@
-import { listDeepCleaningExecutors } from '../../lib/api'
+import { getFieldMaintenanceAccess } from '../../lib/fieldMaintenanceCompletion'
+import { checkDeepCleaningRecordCompletionAccess, listDeepCleaningExecutors } from '../../lib/api'
 import { assertMediaCaptureSession } from '../../lib/mediaCaptureIdentity'
 import { buildMediaWatermark, mediaOperatorName } from '../../lib/mediaWatermark'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -360,6 +361,7 @@ function buildSnapshot(params: {
     task_id: params.taskId,
     owner_user_id: params.ownerId || null,
     cleaning_task_id: params.cleaningTaskId,
+    ...((params.feedback?.deepCleaningDrafts.some(draft => draft.submitAsCompleted) || params.feedback?.maintenanceDrafts.some(draft => draft.submitAsCompleted && draft.selfReport)) && params.cleaningTaskId ? { deep_completion_source_task_id: params.cleaningTaskId } : {}),
     property_id: cleanText(params.propertyId) || null,
     property_code: cleanText(params.propertyCode) || null,
     room_photo_requirement: params.roomPhotoRequirement,
@@ -1234,16 +1236,30 @@ export default function InspectionPanelScreen(props: Props) {
           feedback: feedbackDraft,
         }),
       })
+      if (feedbackDraft?.deepCleaningDrafts.some((draft) => draft.submitAsCompleted)) {
+        const savedDeep = feedbackDraft.deepCleaningDrafts.filter(draft => draft.submitAsCompleted)
+        const self = savedDeep.some(draft => draft.completionSelfReport)
+        const mode = await checkDeepCleaningRecordCompletionAccess(token, propertyId, cleaningTaskId, self)
+        if (self !== (mode === 'self') || (self && savedDeep.some(draft => !draft.completionSelfReport))) {
+          throw new Error('请返回深清反馈核对本人登记权限并保存；照片和文字仍保留。')
+        }
+        assertMediaCaptureSession(token, String(user?.id || ''))
+      }
+      for (const draft of feedbackDraft?.maintenanceDrafts || []) {
+        if (!draft.submitAsCompleted || !draft.selfReport) continue
+        await getFieldMaintenanceAccess(token,propertyId,cleaningTaskId,draft.existingRecordId)
+        assertMediaCaptureSession(token,String(user?.id || ''))
+      }
       const submitted = await submitInspectionPanelBatch(localBatchTaskId)
       setBatchItem(submitted)
       await processInspectionPanelSubmitQueue(token, String(user?.id || ''))
       const latest = await resolveCurrentBatch()
       setBatchItem(latest)
       Alert.alert(
-        t('common_ok'),
-        latest?.status === 'synced'
+        latest?.last_error ? t('common_error') : t('common_ok'),
+        latest?.last_error || (latest?.status === 'synced'
           ? '检查与补充已同步到系统。'
-          : '检查与补充已保存到本机，网络恢复或任务信息刷新后会自动同步。可以继续进入完成页。',
+          : '检查与补充已保存到本机，网络恢复或任务信息刷新后会自动同步。可以继续进入完成页。'),
       )
     } catch (e: any) {
       Alert.alert(t('common_error'), String(e?.message || '提交失败'))

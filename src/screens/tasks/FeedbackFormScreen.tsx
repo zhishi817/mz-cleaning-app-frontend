@@ -1,3 +1,4 @@
+import { getFieldMaintenanceAccess, recordFieldMaintenanceCompletion } from '../../lib/fieldMaintenanceCompletion'
 import { assertMediaCaptureSession } from '../../lib/mediaCaptureIdentity'
 import { buildMediaWatermark, mediaOperatorName } from '../../lib/mediaWatermark'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -30,6 +31,7 @@ import {
   deletePropertyFeedback,
   listDailyNecessityOptions,
   listDeepCleaningExecutors,
+  checkDeepCleaningRecordCompletionAccess,
   recordDeepCleaningCompletion,
   listPropertyFeedbacks,
   movePropertyFeedback,
@@ -134,6 +136,8 @@ type MaintenanceDraft = {
   submitAsCompleted: boolean
   completionNote: string
   completionAfterPhotos: string[]
+  selfReport?: boolean
+  existingRecordId?: string | null
   submission?: FeedbackSubmissionState
 }
 
@@ -147,6 +151,8 @@ type DeepCleaningDraft = {
   completionAfterPhotos: string[]
   completionAssigneeId?: string | null
   completionRecordId?: string | null
+  completionSelfReport?: boolean
+  completionExistingId?: string | null
   completionStartedAt: string | null
   completionEndedAt: string | null
   submission?: FeedbackSubmissionState
@@ -560,6 +566,8 @@ function normalizeMaintenanceDraft(raw: any): MaintenanceDraft {
     submitAsCompleted: !!raw?.submitAsCompleted,
     completionNote: String(raw?.completionNote || ''),
     completionAfterPhotos: normalizeUrls(raw?.completionAfterPhotos),
+    selfReport: raw?.selfReport === true,
+    existingRecordId: String(raw?.existingRecordId || '').trim() || null,
     submission: raw?.submission && typeof raw.submission === 'object'
       ? {
           feedbackId: String(raw.submission.feedbackId || '').trim() || undefined,
@@ -583,6 +591,8 @@ function normalizeDeepCleaningDraft(raw: any): DeepCleaningDraft {
     completionAfterPhotos: normalizeUrls(raw?.completionAfterPhotos),
     completionAssigneeId: String(raw?.completionAssigneeId || '').trim() || null,
     completionRecordId: String(raw?.completionRecordId || '').trim() || createDeepCleaningRecordId(),
+    completionSelfReport: raw?.completionSelfReport === true,
+    completionExistingId: String(raw?.completionExistingId || '').trim() || null,
     completionStartedAt: String(raw?.completionStartedAt || '').trim() || null,
     completionEndedAt: String(raw?.completionEndedAt || '').trim() || null,
     submission: raw?.submission && typeof raw.submission === 'object'
@@ -707,9 +717,28 @@ export default function FeedbackFormScreen(props: Props) {
     projectionTaskId: taskId,
   }), [props.route.params.sourceTaskId, task, taskId])
   const feedbackSourceTaskId = feedbackSourceContext.sourceTaskId
+  const isInternalWorkSelfSource = feedbackSourceTaskId.startsWith('work_task:')
+  const fieldRoles = [user?.role,...(Array.isArray(user?.roles) ? user.roles : [])]
+  const fieldMaintenanceWorker = !fieldRoles.some(role => role === 'admin' || role === 'offline_manager' || role === 'customer_service')
+    && fieldRoles.some(role => ['cleaner','cleaning_inspector','cleaner_inspector','maintenance_staff'].includes(String(role)))
+  const [fieldMaintenanceChoices,setFieldMaintenanceChoices] = useState<Array<{id:string;area:string;detail:string}>>([])
+  const [fieldMaintenanceMessage,setFieldMaintenanceMessage] = useState('')
+  const needsFieldMaintenance = kind === 'maintenance' && fieldMaintenanceWorker && maintenanceDrafts.some(draft => draft.submitAsCompleted)
+  useEffect(() => {
+    let cancelled = false
+    setFieldMaintenanceChoices([])
+    setFieldMaintenanceMessage('')
+    if (!token || !needsFieldMaintenance || props.route.params.readOnly) return
+    void getFieldMaintenanceAccess(token,propertyId,feedbackSourceTaskId).then(result => {
+      if (!cancelled) setFieldMaintenanceChoices(result.existing)
+    }).catch(error => { if (!cancelled) setFieldMaintenanceMessage(String(error?.message || '无法核对维修登记权限，照片和文字已保留。')) })
+    return () => { cancelled = true }
+  },[token,propertyId,feedbackSourceTaskId,needsFieldMaintenance,props.route.params.readOnly])
   const feedbackReadOnly = props.route.params.readOnly === true
   const isInspectionPanelBatchMode = props.route.params.source === 'inspection_panel_batch'
   const [deepExecutors, setDeepExecutors] = useState<Array<{ id: string; name: string }>>([])
+  const [deepSelfMode, setDeepSelfMode] = useState(false)
+  const [fieldDeepChoices,setFieldDeepChoices] = useState<Array<{id:string;areas:string[];detail:string}>>([])
   const [deepExecutorError, setDeepExecutorError] = useState('')
   const [deepExecutorsLoading, setDeepExecutorsLoading] = useState(false)
   const [deepExecutorReload, setDeepExecutorReload] = useState(0)
@@ -717,19 +746,31 @@ export default function FeedbackFormScreen(props: Props) {
   useEffect(() => {
     let cancelled = false
     setDeepExecutors([])
+    setDeepSelfMode(false)
+    setFieldDeepChoices([])
     setDeepExecutorError('')
     setDeepExecutorsLoading(!!token && needsDeepExecutors)
     if (!token || !needsDeepExecutors) return () => { cancelled = true }
-    void listDeepCleaningExecutors(token).then((rows) => {
+    void checkDeepCleaningRecordCompletionAccess(token, propertyId, feedbackSourceTaskId, true, null, items => {if (!cancelled) setFieldDeepChoices(items)}).then((mode) => {
+      if (cancelled) return []
+      const self = mode === 'self'
+      setDeepSelfMode(self)
+      const actor = String(user?.id || '').trim()
+      setDeepCleaningDrafts(drafts => drafts.map(draft => draft.submitAsCompleted ? {
+        ...draft,completionSelfReport:self,...(self ? {completionAssigneeId:actor} : {})
+      } : draft))
+      if (self) return actor ? [{id:actor,name:'当前账号'}] : []
+      return listDeepCleaningExecutors(token).catch(() => { throw new Error('无法加载可分配执行人员，请重试；照片和文字已保留。') })
+    }).then((rows) => {
       if (cancelled) return
       setDeepExecutors(rows)
       const selfId = String(user?.id || '')
       if (rows.some((row) => row.id === selfId)) {
         setDeepCleaningDrafts((drafts) => drafts.map((draft) => draft.submitAsCompleted && !draft.completionAssigneeId ? { ...draft, completionAssigneeId: selfId } : draft))
       }
-    }).catch(() => { if (!cancelled) setDeepExecutorError('无法加载可分配执行人员，请重试或联系管理员；尚未创建完工记录。') }).finally(() => { if (!cancelled) setDeepExecutorsLoading(false) })
+    }).catch((error) => { if (!cancelled) setDeepExecutorError(String(error?.message || '无法核实深清完工权限，照片和文字已保留。')) }).finally(() => { if (!cancelled) setDeepExecutorsLoading(false) })
     return () => { cancelled = true }
-  }, [token, user?.id, needsDeepExecutors, deepExecutorReload])
+  }, [token, user?.id, needsDeepExecutors, deepExecutorReload, propertyId, feedbackSourceTaskId])
   const userKey = String((user as any)?.id || (user as any)?.username || (user as any)?.email || '').trim()
   const draftOwnerPropertyIdentity = propertyId || propertyCode
   const draftCacheKey = useMemo(() => feedbackDraftScopeKey({
@@ -1664,12 +1705,17 @@ export default function FeedbackFormScreen(props: Props) {
       }
     }
 
-    const resolveReferences = async (references: string[], onResolved: (nextReferences: string[]) => Promise<void>) => {
+    const resolveReferences = async (references: string[], onResolved: (nextReferences: string[]) => Promise<void>, fieldSelfWork = false) => {
       const nextReferences = [...references]
       for (let index = 0; index < nextReferences.length; index += 1) {
         assertSubmissionRunCurrent(runId)
-        const localUri = nextReferences[index]
-        if (!isLocalFeedbackDraftReference(localUri)) continue
+        const previous = nextReferences[index]
+        if (fieldSelfWork && /^cleaning\/field-self-work\//.test(previous)) continue
+        const localUri = fieldSelfWork ? (nextLocalPreviews[previous] || previous) : previous
+        if (!isLocalFeedbackDraftReference(localUri)) {
+          if (fieldSelfWork) throw new FeedbackDraftCheckpointError('这张旧照片无法核对原图；请保留草稿并从原账号补回原图。')
+          continue
+        }
         if (!draftFileExists(localUri)) throw new Error('本地照片已丢失，请重新拍摄')
         const existingPhotoMeta = nextLocalPhotoMeta[localUri]
         const photoMeta = existingPhotoMeta || fallbackLocalFeedbackPhotoMeta(localUri)
@@ -1683,13 +1729,14 @@ export default function FeedbackFormScreen(props: Props) {
             watermark: '1',
             purpose: 'feedback',
             property_code: propertyCode,
+            ...(fieldSelfWork ? {property_id:propertyId} : {}),
             task_id: feedbackSourceTaskId,
             media_id: photoMeta.mediaId,
             captured_at: photoMeta.capturedAt,
             captured_by_user_id: photoMeta.captured_by_user_id || '',
             watermark_text: photoMeta.watermarkText,
           },
-          { skipImageCompression: true },
+          { skipImageCompression: true, ...(fieldSelfWork ? {fieldSelfWork:true} : {}) },
         )
         assertSubmissionRunCurrent(runId)
         const remoteReference = cleaningMediaReference(uploaded)
@@ -1716,13 +1763,13 @@ export default function FeedbackFormScreen(props: Props) {
         draft = { ...draft, media: nextReferences }
         nextMaintenanceDrafts = nextMaintenanceDrafts.map((item) => (item.clientId === draft.clientId ? draft : item))
         await persistResolvedState()
-      })
+      }, draft.submitAsCompleted && needsFieldMaintenance)
       draft = { ...draft, media }
       const completionAfterPhotos = await resolveReferences(draft.completionAfterPhotos, async (nextReferences) => {
         draft = { ...draft, completionAfterPhotos: nextReferences }
         nextMaintenanceDrafts = nextMaintenanceDrafts.map((item) => (item.clientId === draft.clientId ? draft : item))
         await persistResolvedState()
-      })
+      }, draft.submitAsCompleted && needsFieldMaintenance)
       draft = { ...draft, completionAfterPhotos }
     }
 
@@ -1732,13 +1779,13 @@ export default function FeedbackFormScreen(props: Props) {
         draft = { ...draft, media: nextReferences }
         nextDeepCleaningDrafts = nextDeepCleaningDrafts.map((item) => (item.clientId === draft.clientId ? draft : item))
         await persistResolvedState()
-      })
+      }, draft.submitAsCompleted && draft.completionSelfReport === true)
       draft = { ...draft, media }
       const completionAfterPhotos = await resolveReferences(draft.completionAfterPhotos, async (nextReferences) => {
         draft = { ...draft, completionAfterPhotos: nextReferences }
         nextDeepCleaningDrafts = nextDeepCleaningDrafts.map((item) => (item.clientId === draft.clientId ? draft : item))
         await persistResolvedState()
-      })
+      }, draft.submitAsCompleted && draft.completionSelfReport === true)
       draft = { ...draft, completionAfterPhotos }
     }
 
@@ -1880,6 +1927,7 @@ export default function FeedbackFormScreen(props: Props) {
 
   function feedbackSubmissionError(stage: FeedbackSubmissionStage, error: unknown) {
     const sourceFailure = feedbackSourceFailureMessage(error)
+    if (error instanceof FeedbackDraftCheckpointError) return error.message
     if (sourceFailure) return sourceFailure
     const raw = String((error as any)?.message || error || '').toLowerCase()
     if (raw.includes('media_capture_owner') || raw.includes('media_capture_session')) return '照片原操作账号未核实或已切换，已保留并暂停上传；请使用原账号核对，未记录的信息不会自动补写。'
@@ -1888,6 +1936,8 @@ export default function FeedbackFormScreen(props: Props) {
     if (!Number((error as any)?.status) && /(network|timeout|timed out|fetch|abort|offline|断网|超时)/i.test(raw)) {
       return '网络中断，后台结果待确认；草稿和提交编号已保留。点击重试会核对同一条记录，不会重复上传已完成照片。'
     }
+    if (raw.includes('deep_cleaning_existing_match')) return '已有对应深清工单，请选原单登记，照片和文字已保留。'
+    if (raw.includes('deep_cleaning_self_photo_invalid')) return '有照片未核对为当前账号和任务；草稿已保留。'
     if (stage === 'create') return '反馈记录保存失败，请重试'
     if (stage === 'project') return '完工项目保存失败，请重试'
     return '完工信息提交失败，请重试'
@@ -1949,6 +1999,16 @@ export default function FeedbackFormScreen(props: Props) {
         return
       }
     }
+    if (isInternalWorkSelfSource && (kind === 'daily_necessities'
+      || (kind === 'maintenance' && maintenanceDrafts.some(draft => !draft.submitAsCompleted))
+      || (kind === 'deep_cleaning' && deepCleaningDrafts.some(draft => !draft.submitAsCompleted)))) {
+      Alert.alert(t('common_error'), kind === 'daily_necessities' ? '请回到任务详情的「登记补日用品」入口。' : '从维修工单只能登记本人已完成的现场工作；文字与照片均保留。')
+      return
+    }
+    if (needsDeepExecutors && deepExecutorError) {
+      Alert.alert(t('common_error'), deepExecutorError)
+      return
+    }
     if (kind === 'deep_cleaning' && deepCleaningDrafts.some((draft) => draft.submitAsCompleted && (!draft.completionAssigneeId || !deepExecutors.some((person) => person.id === draft.completionAssigneeId)))) {
       Alert.alert(t('common_error'), '请选择实际执行人；名单不可用时请先重试加载。')
       return
@@ -1973,7 +2033,7 @@ export default function FeedbackFormScreen(props: Props) {
           }
         } else if (kind === 'deep_cleaning') {
           const invalidIndex = deepCleaningDrafts.findIndex((draft) => {
-            if (!draft.area || !draft.detail.trim() || !draft.media.length) return true
+            if (!draft.area || !draft.detail.trim() || (!draft.completionExistingId && !draft.media.length)) return true
             if (draft.submitAsCompleted) {
               if (!draft.completionAfterPhotos.length) return true
             }
@@ -1993,10 +2053,16 @@ export default function FeedbackFormScreen(props: Props) {
             return
           }
         }
+        if (needsFieldMaintenance && token) {
+          for (const draft of maintenanceDrafts.filter(item => item.submitAsCompleted)) {
+            await getFieldMaintenanceAccess(token,propertyId,feedbackSourceTaskId,draft.existingRecordId)
+            assertSubmissionRunCurrent(runId)
+          }
+        }
         updateSubmitProgress(runId, { phase: 'saving_feedback', title: '保存检查批次', detail: '正在保存本机批次，不会写入后台。', uploaded: 0, total: 0, businessSaved: false })
         const saved = await persistFeedbackDraftSnapshot({
           kind,
-          maintenanceDrafts,
+          maintenanceDrafts: maintenanceDrafts.map(draft => ({...draft,selfReport:needsFieldMaintenance && draft.submitAsCompleted})),
           deepCleaningDrafts,
           dailyDrafts,
         })
@@ -2030,13 +2096,31 @@ export default function FeedbackFormScreen(props: Props) {
         const sourceDrafts = targetKind === 'maintenance' ? maintenanceDrafts : deepCleaningDrafts
         const invalidIndex = sourceDrafts.findIndex((draft: any) => {
           if (!draft.area || !draft.detail.trim()) return true
-          if (targetKind === 'deep_cleaning' && !draft.media.length) return true
+          if (targetKind === 'deep_cleaning' && !draft.completionExistingId && !draft.media.length) return true
           if (draft.submitAsCompleted && !draft.completionAfterPhotos.length) return true
           return false
         })
         if (invalidIndex >= 0) {
           Alert.alert(t('common_error'), `请完整填写第 ${invalidIndex + 1} 条${targetKind === 'maintenance' ? '维修' : '深度清洁'}记录`)
           return
+        }
+        if (targetKind === 'deep_cleaning' && needsDeepExecutors) {
+          try {
+            for (const draft of deepCleaningDrafts.filter(item => item.submitAsCompleted)) {
+              const mode = await checkDeepCleaningRecordCompletionAccess(submissionToken, propertyId, feedbackSourceTaskId, true, draft.completionExistingId)
+              if ((mode === 'self') !== deepSelfMode) throw new Error('完工权限已变化，请重新加载后再提交；已保留草稿。')
+            }
+          } catch (error) {
+            throw new FeedbackDraftCheckpointError(String((error as Error)?.message || '暂时无法核实深清完工权限。'))
+          }
+          assertSubmissionRunCurrent(runId)
+        }
+        if (targetKind === 'maintenance' && needsFieldMaintenance) {
+          for (const draft of maintenanceDrafts.filter(item => item.submitAsCompleted)) {
+            try { await getFieldMaintenanceAccess(submissionToken,propertyId,feedbackSourceTaskId,draft.existingRecordId) }
+            catch (error) { throw new FeedbackDraftCheckpointError(String((error as Error)?.message || '暂时无法核实维修登记权限。')) }
+            assertSubmissionRunCurrent(runId)
+          }
         }
         const resolvedMedia = await resolvePendingFeedbackMedia(targetKind, runId)
         assertSubmissionRunCurrent(runId)
@@ -2071,8 +2155,23 @@ export default function FeedbackFormScreen(props: Props) {
             failedLabels.push(`${targetKind === 'maintenance' ? '维修' : '深清'}记录${idx + 1}（${message}）`)
           }
           const submitId = feedbackSubmitId(draft.clientId)
+          if (targetKind === 'maintenance' && draft.submitAsCompleted && needsFieldMaintenance) {
+            try {
+              const receipt = await recordFieldMaintenanceCompletion(submissionToken,{
+                propertyId,sourceTaskId:feedbackSourceTaskId,operationId:('field-' + String(draft.clientId).replace(/[^a-zA-Z0-9_-]/g,'-')).slice(0,120),existingRecordId:draft.existingRecordId,
+                area:draft.area,detail:draft.detail.trim(),beforePhotos:draft.media,afterPhotos:draft.completionAfterPhotos,note:draft.completionNote.trim(),
+              })
+              assertSubmissionRunCurrent(runId)
+              if (receipt.workflow_status !== 'pending_review') throw new Error('完工回执不完整，请保留草稿重试。')
+              successCount += 1
+            } catch (error) {
+              if (error instanceof FeedbackSubmissionSupersededError) throw error
+              await reportFailure('complete',new FeedbackDraftCheckpointError(String((error as Error)?.message || '完工登记暂未保存。')))
+            }
+            continue
+          }
           if (targetKind === 'deep_cleaning' && draft.submitAsCompleted) {
-            const recordId = String(draft.submission?.feedbackId || draft.completionRecordId || '')
+            const recordId = String(draft.completionExistingId || draft.submission?.feedbackId || draft.completionRecordId || '')
             if (!recordId || !await persistDrafts()) {
               await reportFailure('complete', new Error('实际执行人和提交编号尚未安全保存，请重试'))
               continue
@@ -2081,7 +2180,7 @@ export default function FeedbackFormScreen(props: Props) {
               updateSubmitProgress(runId, { phase: 'saving_completion', title: `提交深清待审核 ${idx + 1}/${nextDrafts.length}`, detail: '原始反馈、实际人员和完工照片一起保存。', uploaded: resolvedMedia.uploadedPhotos, total: resolvedMedia.totalPhotos, businessSaved: false })
               const receipt = await recordDeepCleaningCompletion(submissionToken, {
                 recordId, operationId: deepCleaningRecordOperationId(String(draft.completionRecordId || recordId)), assigneeId: draft.completionAssigneeId,
-                existingRecord: !!draft.submission?.feedbackId, sourceTaskId: feedbackSourceTaskId, clientItemId: draft.clientId,
+                existingRecord: !!(draft.completionExistingId || draft.submission?.feedbackId), selfReport: draft.completionSelfReport === true, sourceTaskId: feedbackSourceTaskId, clientItemId: draft.clientId,
                 startedAt: draft.completionStartedAt, endedAt: draft.completionEndedAt,
                 propertyId, areas: [draft.area], detail: draft.detail.trim(), beforePhotos: draft.media,
                 afterPhotos: draft.completionAfterPhotos, note: draft.completionNote.trim(),
@@ -2938,6 +3037,14 @@ export default function FeedbackFormScreen(props: Props) {
                         </View>
                         {draft.submitAsCompleted ? (
                           <View style={styles.completionBlock}>
+                            {fieldMaintenanceWorker ? <>
+                              <Text style={styles.helperText}>仅登记本人做完的维修，提交后由管理员审核。</Text>
+                              {fieldMaintenanceMessage ? <Text style={styles.helperText}>{fieldMaintenanceMessage}</Text> : null}
+                              <View style={styles.choiceGrid}>
+                                <Pressable disabled={submitting} onPress={() => updateMaintenanceDraft(draft.clientId,item => ({...item,existingRecordId:null}))} style={styles.choiceCard}><Text style={styles.choiceTitle}>没有对应工单，新增登记</Text></Pressable>
+                                {fieldMaintenanceChoices.map(item => <Pressable key={item.id} disabled={submitting} accessibilityState={{selected:draft.existingRecordId===item.id}} onPress={() => updateMaintenanceDraft(draft.clientId,data => ({...data,existingRecordId:item.id,area:AREA_OPTIONS.find(area => area===item.area)||data.area,detail:item.detail||data.detail}))} style={[styles.choiceCard,draft.existingRecordId===item.id&&styles.choiceCardActive]}><Text style={styles.choiceTitle}>补回原工单：{item.detail}</Text></Pressable>)}
+                              </View>
+                            </> : null}
                             <Text style={styles.label}>维修后照片（必填）</Text>
                             <UploadButtons disabled={submitting} onCamera={() => appendMaintenancePhoto(draft.clientId, 'completionAfterPhotos', 'camera')} onLibrary={() => appendMaintenancePhoto(draft.clientId, 'completionAfterPhotos', 'library')} />
                             <PhotoStrip removeDisabled={submitting} token={token} accessTaskId={feedbackSourceTaskId} localPreviewByReference={localPreviewByReference} urls={draft.completionAfterPhotos} onPress={(urls, index) => openViewer(urls, index, feedbackSourceTaskId)} onRemove={(photoIndex) => removeMaintenancePhoto(draft.clientId, 'completionAfterPhotos', photoIndex)} />
@@ -2993,7 +3100,19 @@ export default function FeedbackFormScreen(props: Props) {
                           </View>
                           {draft.submitAsCompleted ? (
                             <View style={styles.completionBlock}>
-                              <Text style={styles.helperText}>默认合格的当前人员，可改选实际执行人；提交后等待 admin 审核。</Text>
+                              <Text style={styles.helperText}>{deepSelfMode ? '只登记本人完工，提交后由管理员审核。' : '默认合格的当前人员，可改选实际执行人；提交后由管理员审核。'}</Text>
+                              {deepSelfMode ? (
+                                <View style={styles.choiceGrid}>
+                                  <Pressable disabled={submitting} onPress={() => updateDeepCleaningDraft(draft.clientId, item => ({...item,completionExistingId:null}))} style={styles.choiceCard}><Text style={styles.choiceTitle}>没有对应工单，新增登记</Text></Pressable>
+                                  {fieldDeepChoices.filter(item => item.areas.some(area => DEEP_CLEANING_AREA_OPTIONS.some(option => option === area))).map(item => (
+                                    <Pressable key={item.id} disabled={submitting} accessibilityState={{selected:draft.completionExistingId === item.id}} onPress={() => updateDeepCleaningDraft(draft.clientId, data => ({
+                                      ...data,completionExistingId:item.id,area:DEEP_CLEANING_AREA_OPTIONS.find(area => item.areas.includes(area)) || data.area,detail:item.detail || data.detail
+                                    }))} style={[styles.choiceCard,draft.completionExistingId === item.id && styles.choiceCardActive]}>
+                                      <Text style={styles.choiceTitle}>补回原工单：{item.detail}</Text>
+                                    </Pressable>
+                                  ))}
+                                </View>
+                              ) : null}
                               {deepExecutorError ? <><Text style={styles.helperText}>{deepExecutorError}</Text><Pressable disabled={submitting} onPress={() => setDeepExecutorReload((value) => value + 1)} style={styles.headerActionBtn}><Text style={styles.headerActionText}>重试加载人员</Text></Pressable></> : null}
                               {!deepExecutors.length && !deepExecutorError ? <Text style={styles.helperText}>{deepExecutorsLoading ? '正在加载可分配人员…' : '暂无可分配人员，请联系管理员。'}</Text> : null}
                               <Text style={styles.label}>实际执行人（必选）</Text>

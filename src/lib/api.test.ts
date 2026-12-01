@@ -31,6 +31,40 @@ afterEach(() => {
   jest.useRealTimers()
 })
 
+test('deep completion access checks the exact property and source without uploading photos', async () => {
+  const api = require('./api') as typeof import('./api')
+  const mockFetch = jest.fn(async () => response(200, { can_record_completion: true }))
+  globalThis.fetch = mockFetch as any
+  await expect(api.checkDeepCleaningRecordCompletionAccess('token', 'property/1', 'source 1')).resolves.toBeUndefined()
+  const [url, init] = (mockFetch as jest.Mock).mock.calls[0]
+  expect(url).toContain('/deep-cleaning/record-completion-access?property_id=property%2F1&source_task_id=source%201')
+  expect(init).toMatchObject({method: 'GET', cache: 'no-store'})
+  expect(init.body).toBeUndefined()
+})
+
+test('self completion requires an explicit opt-in and returns only scoped original candidates', async () => {
+  const api = require('./api') as typeof import('./api')
+  const fetchMock = jest.fn(async () => response(200,{can_record_completion:true,self_report:true,existing:[{id:'own-original',areas:['阳台'],detail:'原始描述'},null]}))
+  const onExisting = jest.fn()
+  globalThis.fetch = fetchMock as any
+  await expect(api.checkDeepCleaningRecordCompletionAccess('token','property','source',true,'own-original',onExisting)).resolves.toBe('self')
+  expect((fetchMock as jest.Mock).mock.calls[0][0]).toContain('&self_report=1&existing_record_id=own-original')
+  expect(onExisting).toHaveBeenCalledWith([{id:'own-original',areas:['阳台'],detail:'原始描述'}])
+})
+
+test.each([
+  [403, {code:'deep_cleaning_action_forbidden'}, '当前账号不能从检查反馈直接登记'],
+  [403, {code:'property_feedback_source_task_forbidden'}, '无权从这张检查任务'],
+  [401, {code:'unauthorized'}, '用原账号重新登录'],
+  [404, {}, '暂时无法核实'],
+  [200, {can_record_completion: false}, '暂时无法核实'],
+])('deep completion capability fails closed for HTTP %s', async (status, body, message) => {
+  const api = require('./api') as typeof import('./api')
+  globalThis.fetch = jest.fn(async () => response(status, body)) as any
+  await expect(api.checkDeepCleaningRecordCompletionAccess('token', 'property', 'source')).rejects.toThrow(message)
+  expect(require('./authEvents').notifyAuthInvalidated).not.toHaveBeenCalled()
+})
+
 test('manual checkin link candidates use the canonical read-only query and preserve the minimal DTO', async () => {
   const fetchMock = jest.fn(async () => response(200, {
     items: [{
@@ -519,4 +553,141 @@ test('deep completion sends optional before evidence separately from required af
   globalThis.fetch = fetchMock as any
   await require('./api').submitDeepCleaningCompletion('fixture-token', { recordId: 'deep', operationId: 'op', beforePhotoUrls: ['fixture/before.jpg'], completionPhotoUrls: ['fixture/after.jpg'] })
   expect(JSON.parse((fetchMock as jest.Mock).mock.calls[0][1].body)).toMatchObject({ before_photo_urls: ['fixture/before.jpg'], completion_photo_urls: ['fixture/after.jpg'] })
+})
+
+test('worker issue supplement enforces the exact canonical receipt and sends note-only append fields', async () => {
+  const api = require('./api') as typeof import('./api')
+  const task = 'property_maintenance:existing'
+  const body = { property_id: 'sample', supplement_id: '84eda895-6837-430d-823e-6a2746ece825', note: 'checked' }
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce(response(200, { supplement_id: body.supplement_id, task_id: task, status: 'saved' }))
+    .mockResolvedValueOnce(response(200, { supplement_id: body.supplement_id, task_id: 'different', status: 'saved' }))
+  globalThis.fetch = fetchMock as any
+  await expect(api.submitWorkerIntakeIssueSupplement('test-access', task, body)).resolves.toMatchObject({ task_id: task, status: 'saved' })
+  expect(fetchMock.mock.calls[0][0]).toContain('/worker-deep-clean-intake/issues/property_maintenance%3Aexisting/supplements')
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body)
+  await expect(api.submitWorkerIntakeIssueSupplement('test-access', task, body)).rejects.toThrow('暂时无法确认保存结果')
+})
+
+test('worker issue photo uses its own multipart scope rather than the new-work upload route', async () => {
+  const api = require('./api') as typeof import('./api')
+  const fetchMock = jest.fn().mockResolvedValueOnce(response(201, { reference: 'authenticated-photo-reference' }))
+  globalThis.fetch = fetchMock as any
+  await expect(api.uploadWorkerIntakeIssuePhoto('test-access', 'property_deep_cleaning:existing', {
+    uri: 'file:///test.jpg', name: 'test.jpg', mimeType: 'image/jpeg',
+  }, {
+    property_id: 'sample', supplement_id: '84eda895-6837-430d-823e-6a2746ece825', media_id: '99a63cda-9733-47f3-bd03-faee15ec08ec', origin: 'gallery',
+  })).resolves.toBe('authenticated-photo-reference')
+  const [url, init] = fetchMock.mock.calls[0]
+  expect(url).toContain('/worker-deep-clean-intake/issues/property_deep_cleaning%3Aexisting/photos')
+  expect(init.method).toBe('POST')
+  expect(init.body.get('origin')).toBe('gallery')
+  expect(init.body.get('property_id')).toBe('sample')
+  expect(init.body.get('visit_id')).toBeNull()
+})
+
+test('worker room autocomplete requests only room summaries and lookup must match the selected room', async () => {
+  const api = require('./api') as typeof import('./api')
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce(response(200, { properties: [{ id: 'room1', code: 'Z789', ignored: 'not a room field' }] }))
+    .mockResolvedValueOnce(response(200, { id: 'room1', code: 'Z789', assigned_tasks: [], issues_truncated: false }))
+    .mockResolvedValueOnce(response(200, { id: 'another', code: 'Z789', assigned_tasks: [] }))
+  globalThis.fetch = fetchMock as any
+  await expect(api.searchWorkerIntakeRooms('test-access', 'Z789')).resolves.toEqual([{ id: 'room1', code: 'Z789' }])
+  expect(fetchMock.mock.calls[0][0]).toContain('/worker-deep-clean-intake/options?q=Z789&room_only=1')
+  await expect(api.loadWorkerIntakeRoomIssues('test-access', 'room1')).resolves.toEqual({ id: 'room1', code: 'Z789', assigned_tasks: [], issues_truncated: false })
+  expect(fetchMock.mock.calls[1][0]).toContain('/worker-deep-clean-intake/issues?property_id=room1')
+  await expect(api.loadWorkerIntakeRoomIssues('test-access', 'room1')).rejects.toThrow('未获得该房源的问题记录')
+})
+
+test('worker issue original only accepts its scoped paths, uses no persistent cache and rejects a foreign thumbnail', async () => {
+  const api = require('./api') as typeof import('./api')
+  const task = 'property_maintenance:exact'
+  const id = 'a'.repeat(64)
+  const url = `/mzapp/worker-deep-clean-intake/issues/property_maintenance%3Aexact/before-photos/${id}?property_id=room1`
+  const photo = { id, url }
+  const imageResponse = {
+    ok: true, status: 200, headers: new Headers({ 'Content-Type': 'image/jpeg' }),
+    arrayBuffer: async () => Uint8Array.from([255, 216, 255, 217]).buffer,
+  }
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce(response(200, { id: task, description: 'read-only', before_photos: [photo], ignored: 'unexpected' }))
+    .mockImplementationOnce(async (requestUrl: string, init: RequestInit) => ({
+      ...imageResponse, url: requestUrl.replace('%3A', ':') + (init.cache === 'no-store' ? '&_=1795438722271' : ''),
+    }))
+    .mockResolvedValueOnce(response(200, { id: task, description: null, before_photos: [{ id, url: 'https://unrelated.test/thumbnail' }] }))
+  globalThis.fetch = fetchMock as any
+  await expect(api.loadWorkerIntakeIssueDetail('test-token', task, 'room1')).resolves.toEqual({ id: task, description: 'read-only', before_photos: [photo] })
+  await expect(api.loadWorkerIntakeIssueBeforeImage('test-token', task, 'room1', photo)).resolves.toBe('data:image/jpeg;base64,/9j/2Q==')
+  expect(fetchMock.mock.calls[1][0]).toContain(url)
+  expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'GET', redirect: 'error' })
+  expect(fetchMock.mock.calls[1][1].cache).toBeUndefined()
+  expect(fetchMock.mock.calls[1][1].headers.get('Cache-Control')).toBe('no-store, no-cache')
+  expect(fetchMock.mock.calls[1][1].headers.get('Authorization')).toBe('Bearer test-token')
+  await expect(api.loadWorkerIntakeIssueDetail('test-token', task, 'room1')).rejects.toThrow('未获得该问题的原始内容')
+  await expect(api.loadWorkerIntakeIssueBeforeImage('test-token', task, 'room2', photo)).rejects.toThrow('照片范围不匹配')
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test.each([
+  ['foreign origin', (url: string) => url.replace(/^https?:\/\/[^/]+/, 'https://unrelated.test'), false],
+  ['wrong case ID', (url: string) => url.replace('%3Aexact', '%3Anot-exact'), false],
+  ['encoded path separator', (url: string) => url.replace('%3Aexact', '%2Fexact'), false],
+  ['unrequested cache-buster', (url: string) => url + '&_=1795438722271', false],
+  ['duplicate property', (url: string) => url + '&property_id=room1', false],
+  ['wrong property', (url: string) => url.replace('property_id=room1', 'property_id=room2'), false],
+  ['fragment', (url: string) => url + '#unsafe', false],
+  ['credentials', (url: string) => url.replace('://', '://user@'), false],
+  ['native redirect', (url: string) => url, true],
+  ['missing URL', () => '', false],
+])('worker issue thumbnail rejects a successful response with %s before reading bytes', async (_name, finalUrl, redirected) => {
+  const api = require('./api') as typeof import('./api')
+  const id = 'a'.repeat(64)
+  const photo = { id, url: `/mzapp/worker-deep-clean-intake/issues/property_maintenance%3Aexact/before-photos/${id}?property_id=room1` }
+  const bytes = jest.fn()
+  globalThis.fetch = jest.fn(async (requested: string) => ({
+    status: 200, ok: true, url: finalUrl(requested), redirected,
+    headers: new Headers({ 'Content-Type': 'image/jpeg' }), arrayBuffer: bytes,
+  })) as any
+  await expect(api.loadWorkerIntakeIssueBeforeImage('test-token', 'property_maintenance:exact', 'room1', photo))
+    .rejects.toThrow('照片响应位置不匹配')
+  expect(bytes).not.toHaveBeenCalled()
+})
+
+test('follow-up detail requests one canonical ID and accepts only that item', async () => {
+  const id = 'property_deep_cleaning:fixture-1'
+  const fetchMock = jest.fn(async () => response(200, { task: { id, title: 'Fixture' } }))
+  globalThis.fetch = fetchMock as any
+  const api = require('./api') as typeof import('./api')
+  await expect(api.getFollowupWorkTask('fixture-token', id, 'all')).resolves.toMatchObject({ id })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const url = String((fetchMock as jest.Mock).mock.calls[0][0])
+  expect(url).toContain('/mzapp/work-tasks/detail/property_deep_cleaning%3Afixture-1?view=all')
+  expect(url).not.toContain('date_from')
+  globalThis.fetch = jest.fn(async () => response(200, { task: { id: 'other-task' } })) as any
+  await expect(api.getFollowupWorkTask('fixture-token', id, 'all')).rejects.toThrow('任务详情返回格式不正确')
+})
+
+test('follow-up visibility denial is not treated as an older backend', async () => {
+  const id = 'property_maintenance:fixture'
+  const denied = jest.fn(async () => response(404, { code: 'work_task_detail_not_found' }))
+  globalThis.fetch = denied as any
+  const api = require('./api') as typeof import('./api')
+  await expect(api.getFollowupWorkTask('fixture-token', id, 'mine')).resolves.toBeNull()
+  expect(denied).toHaveBeenCalledTimes(1)
+  globalThis.fetch = jest.fn(async () => response(404, {})) as any
+  await expect(api.getFollowupWorkTask('fixture-token', id, 'mine')).rejects.toMatchObject({ code: 'WORK_TASK_DETAIL_UNSUPPORTED' })
+})
+
+test('notification receipt is single-use and never crosses account or view', () => {
+  const api = require('./api') as typeof import('./api')
+  const id = 'property_maintenance:fixture'
+  const task = { id } as Parameters<typeof api.rememberFollowupNavigationReceipt>[3]
+  api.rememberFollowupNavigationReceipt('A', id, 'mine', task)
+  expect(api.consumeFollowupNavigationReceipt('B', id, 'mine')).toBeNull()
+  api.rememberFollowupNavigationReceipt('A', id, 'mine', task)
+  expect(api.consumeFollowupNavigationReceipt('A', id, 'all')).toBeNull()
+  api.rememberFollowupNavigationReceipt('A', id, 'mine', task)
+  expect(api.consumeFollowupNavigationReceipt('A', id, 'mine')).toBe(task)
+  expect(api.consumeFollowupNavigationReceipt('A', id, 'mine')).toBeNull()
 })

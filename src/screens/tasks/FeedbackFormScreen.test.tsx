@@ -52,8 +52,13 @@ jest.mock('../../lib/cleaningMediaCache', () => ({
   getCleaningMediaCacheEpoch: jest.fn(() => 0),
   subscribeCleaningMediaCache: jest.fn(() => () => {}),
 }))
+jest.mock('../../lib/fieldMaintenanceCompletion', () => ({
+  getFieldMaintenanceAccess: jest.fn(async () => ({can_record_completion:true,existing:[]})),
+  recordFieldMaintenanceCompletion: jest.fn(async () => ({ok:true,id:'original-maint',workflow_status:'pending_review'})),
+}))
 jest.mock('../../lib/api', () => ({
   completePropertyFeedbackProject: jest.fn(async () => ({})),
+  checkDeepCleaningRecordCompletionAccess: jest.fn(async () => undefined),
   listDeepCleaningExecutors: jest.fn(async () => [{ id: 'inspector-1', name: 'Inspector' }, { id: 'cleaner-2', name: 'Cleaner Two' }]),
   recordDeepCleaningCompletion: jest.fn(async () => ({ ok: true, id: 'fixture-deep', status: 'pending_review', workflow_status: 'pending_review' })),
   correctPropertyMaintenanceCompletion: jest.fn(async () => ({})),
@@ -520,6 +525,9 @@ test('历史反馈加载失败时隐藏后端细节并允许重试', async () =>
 })
 
 test('反馈照片先保留本地副本，上传失败可重试且完成提交不重复创建反馈或项目', async () => {
+  const previousUser = mockUser
+  mockUser = {...mockUser,role:'admin',roles:['admin']}
+  try {
   const FeedbackFormScreen = require('./FeedbackFormScreen').default as React.ComponentType<any>
   const imagePicker = require('expo-image-picker') as { launchCameraAsync: jest.Mock }
   const localMedia = require('../../lib/localMediaDrafts') as { persistCompressedDraftMedia: jest.Mock }
@@ -587,6 +595,7 @@ test('反馈照片先保留本地副本，上传失败可重试且完成提交�
   expect(api.uploadCleaningMedia).toHaveBeenCalledTimes(3)
   expect(api.createPropertyFeedback).toHaveBeenCalledTimes(1)
   expect(api.createPropertyFeedbackProject).toHaveBeenCalledTimes(1)
+  } finally {mockUser = previousUser}
 })
 
 test('缺少真实来源时不会用投影 id 上传或提交，也不会猜测多个同房源来源', async () => {
@@ -2211,6 +2220,69 @@ test.each([true, false])('deep completed feedback defaults self only when eligib
     mockUser = oldUser
     storage.readJsonState.mockReset().mockResolvedValue({ status: 'missing', value: null })
     api.listDeepCleaningExecutors.mockReset().mockResolvedValue([{ id: 'inspector-1', name: 'Inspector' }, { id: 'cleaner-2', name: 'Cleaner Two' }])
+  }
+})
+
+test('an existing completed deep draft shows the real denial and stops before upload', async () => {
+  const storage = require('../../lib/storage')
+  const api = require('../../lib/api')
+  const oldUser = mockUser
+  mockUser = { id: 'inspector-1', username: 'inspector', role: 'cleaning_inspector', roles: ['cleaning_inspector'] }
+  api.checkDeepCleaningRecordCompletionAccess.mockRejectedValueOnce(new Error('当前账号不能从检查反馈直接登记深清完工。照片和文字已保留。'))
+  api.recordDeepCleaningCompletion.mockClear()
+  api.uploadCleaningMedia.mockClear()
+  storage.readJsonState.mockReset().mockResolvedValue({ status:'valid', value:{
+    version:2, owner_user_id:'inspector-1', owner_property_identity:'property-1', source_task_id:'cleaning-1', source_binding_status:'confirmed', source_binding_reason:'exact', kind:'deep_cleaning',
+    deepCleaningDrafts:[{ clientId:'denied-draft', area:'浴室', detail:'应保留这条草稿', media:['cleaning/before.jpg'], submitAsCompleted:true, completionAfterPhotos:['cleaning/after.jpg'], completionNote:'应保留完工说明', completionStartedAt:null, completionEndedAt:null }],
+  } })
+  const Screen = require('./FeedbackFormScreen').default
+  const ui = render(<I18nProvider><Screen navigation={{ navigate:jest.fn(), goBack:jest.fn(), setOptions:jest.fn() }} route={{ key:'denied', name:'FeedbackForm', params:{ taskId:'w-feedback', sourceTaskId:'cleaning-1' } }} /></I18nProvider>)
+  try {
+    await waitFor(() => expect(ui.getByText(/当前账号不能从检查反馈直接登记/)).toBeTruthy())
+    fireEvent.press(ui.getByText('提交记录'))
+    expect(ui.getByDisplayValue('应保留这条草稿')).toBeTruthy()
+    expect(ui.getByDisplayValue('应保留完工说明')).toBeTruthy()
+    expect(ui.getByText('深度清洁后照片（必填）')).toBeTruthy()
+    expect(api.uploadCleaningMedia).not.toHaveBeenCalled()
+    expect(api.recordDeepCleaningCompletion).not.toHaveBeenCalled()
+  } finally {
+    ui.unmount()
+    mockUser = oldUser
+    storage.readJsonState.mockReset().mockResolvedValue({status:'missing',value:null})
+  }
+})
+
+test('a field inspector records own completed work on the selected original repair without calling manager APIs', async () => {
+  const oldUser = mockUser
+  mockUser = {id:'inspector-1',username:'inspector',role:'cleaning_inspector',roles:['cleaning_inspector']}
+  const storage = require('../../lib/storage')
+  const api = require('../../lib/api')
+  const field = require('../../lib/fieldMaintenanceCompletion')
+  field.getFieldMaintenanceAccess.mockResolvedValue({can_record_completion:true,existing:[{id:'original-maint',area:'阳台',detail:'阳台已有维修'}]})
+  field.recordFieldMaintenanceCompletion.mockClear()
+  api.createPropertyFeedback.mockClear()
+  api.completePropertyFeedbackProject.mockClear()
+  storage.readJsonState.mockReset().mockResolvedValue({status:'valid',value:{
+    version:2,owner_user_id:'inspector-1',owner_property_identity:'property-1',source_task_id:'cleaning-1',source_binding_status:'confirmed',source_binding_reason:'exact',
+    kind:'maintenance',maintenanceDrafts:[{clientId:'field-original-draft',area:'阳台',detail:'阳台已有维修',submitAsCompleted:true,media:[],
+      completionAfterPhotos:['cleaning/field-self-work/fixture/after.jpg'],completionNote:'已修'}],
+  }})
+  const Screen = require('./FeedbackFormScreen').default
+  const ui = render(<I18nProvider><Screen navigation={{navigate:jest.fn(),goBack:jest.fn(),setOptions:jest.fn()}} route={{key:'own',name:'FeedbackForm',params:{taskId:'w-feedback',sourceTaskId:'cleaning-1'}}} /></I18nProvider>)
+  try {
+    fireEvent.press(await ui.findByText('补回原工单：阳台已有维修'))
+    await waitFor(() => expect(ui.getByTestId('feedback-draft-storage-saved-banner')).toBeTruthy())
+    fireEvent.press(ui.getByText('提交记录'))
+    await waitFor(() => expect(field.recordFieldMaintenanceCompletion).toHaveBeenCalledWith('test-token',expect.objectContaining({
+      existingRecordId:'original-maint',sourceTaskId:'cleaning-1',operationId:'field-field-original-draft',afterPhotos:['cleaning/field-self-work/fixture/after.jpg'],
+    })))
+    expect(api.createPropertyFeedback).not.toHaveBeenCalled()
+    expect(api.completePropertyFeedbackProject).not.toHaveBeenCalled()
+  } finally {
+    ui.unmount()
+    mockUser = oldUser
+    field.getFieldMaintenanceAccess.mockResolvedValue({can_record_completion:true,existing:[]})
+    storage.readJsonState.mockReset().mockResolvedValue({status:'missing',value:null})
   }
 })
 
