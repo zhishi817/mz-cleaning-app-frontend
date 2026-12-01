@@ -91,12 +91,12 @@
 - Branch: `codex/mz-selected-dec01`
 - Base: `origin/Dev@26629a168becd76959bfa12603d29e3cc078ca5f`; fetched at `2026-12-01T01:33:10Z`
 - Candidate patch SHA-256: `61e55a7a77803a1fe4bcd5bb71c6b70d8d0a95d244b09af703ba96d23270c846`
-- Commit SHA: `not committed`; post-commit receipt identifies the reviewed content.
-- Dependencies: paired commit first; record exact peer reference in the post-commit receipt.
+- Commit SHA: `5dffffca2ff3ef1655fac923c55f2a40871aa4ba`; reviewed content commit.
+- Dependencies: `root/CRL-20261201-006@acea2e93f970d72d573b17cef6c18cb644332c5e`
 - Required validation: `PASS`; approved isolated database replay and backend scoped routes, backend TypeScript, web whole unit test 395 and Next build, mobile full check:ci 101 suites/1159 tests, schema-only Dev and production evidence; no hardware or production rollout claimed.
 - Shared-hunk review: `PASS`; shared path mapping documented; integrated session guards protect the exact 127/133/135 and worker routes. All staged non-ledger hunks recorded. Scoped 137 extraction excludes unrelated list ordering/pagination and 134 previous branch changes.
 - Generated-file review: `PASS`; no secrets, generated artifacts, migration files, native config/dependency changes or unrelated code.
-- Technical state: `verified`
+- Technical state: `committed`
 - User authorization: `selected-for-commit`; user explicitly requested joint commit and push for exactly MZ-121,129,130,135,127,122,123,133,134,137 after correcting MZ-127; push must be separately approved against exact repo/branch and SHA.
 - Independent review: `GO` for exact local commit only; late session guard delta verified; App build compatibility and Huawei physical acceptance remain staged for their own checks.
 - Action conclusion: `GO`; blockers: none for commit. No PR, push, deployment or OTA performed.
