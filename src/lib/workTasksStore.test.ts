@@ -83,6 +83,27 @@ function makeTask(patch: Partial<WorkTaskItem>): WorkTaskItem {
   } as WorkTaskItem
 }
 
+test('late checkout handover uses the original calendar day and preserves the actual record date', async () => {
+  const api = jest.requireMock('./api')
+  const record = makeTask({
+    id: 'checkout-handover::record:completed:2026-11-21',
+    scheduled_date: '2026-11-20', date: '2026-11-21',
+    work_record_list_date: '2026-11-20', work_record_date: '2026-11-21',
+    completed_at: '2026-11-20T14:48:00.000Z',
+    work_record_read_only: true, work_record_visible: true, work_record_state: 'completed', status: 'completed',
+  })
+  api.listWorkTasks.mockResolvedValueOnce([record])
+  await requestWorkTasksRefresh({
+    token: 't1', userId: 'refresh-user', date_from: '2026-11-20', date_to: '2026-11-21',
+    view: 'mine', mode: 'force', reason: 'late-handover',
+  })
+  const tasks = getWorkTasksSnapshot().items
+  expect(tasks.filter((task) => task.date === '2026-11-20')).toMatchObject([{
+    id: record.id, work_record_date: '2026-11-21', completed_at: '2026-11-20T14:48:00.000Z',
+  }])
+  expect(tasks.filter((task) => task.date === '2026-11-21')).toEqual([])
+})
+
 test('permission projection changes across roles, permissions, view and manager-unassigned scope', () => {
   const base = makeWorkTasksProjectionKey({
     roles: ['cleaner'],

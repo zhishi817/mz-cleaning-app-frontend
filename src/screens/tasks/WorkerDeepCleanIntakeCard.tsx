@@ -83,6 +83,11 @@ function safeDraft(value: unknown, ownerId: string): value is IntakeDraft {
 
 export default function WorkerDeepCleanIntakeCard({ token, ownerId, onSubmitted }: Props) {
   const insets = useSafeAreaInsets()
+  const android = Platform.OS === 'android'
+  // The Android Modal window already uses adjustResize. A second height
+  // adjustment based on keyboard events can resize the already resized window.
+  const Backdrop = android ? View : KeyboardAvoidingView
+  const avoidanceProps = android ? {} : { behavior: Platform.OS === 'ios' ? 'padding' as const : 'height' as const }
   const generation = useRef(0)
   const inFlight = useRef(false)
   const localFiles = useRef(new Set<string>())
@@ -441,12 +446,15 @@ export default function WorkerDeepCleanIntakeCard({ token, ownerId, onSubmitted 
     return rows.map(task => {
       const writable = canSupplement(task)
       const readable = !!task.category && validOriginalId(task.category, task.id) && (writable || task.action === 'view')
-      const label = task.title || (task.category ? categoryLabel(task.category) : '原问题')
+      const fallback = task.title || (task.category ? categoryLabel(task.category) : '原问题')
+      const description = readable && typeof task.description_preview === 'string' ? task.description_preview.trim() : ''
+      const label = description || (task.description_preview === null && ['维修问题', '深度清洁问题', '原问题'].includes(fallback)
+        ? '暂无可显示的描述' : fallback)
       const metadata = [includeCategory && task.category ? categoryLabel(task.category) : '', task.area, task.date, statusLabel(task.status)]
         .filter(Boolean).join(' · ')
       const contents = <>
         <View style={styles.relatedText}>
-          <Text style={styles.issueTitle}>{label}</Text>
+          <Text style={styles.issueTitle} numberOfLines={2}>{label}</Text>
           {metadata ? <Text style={styles.hint}>{metadata}</Text> : null}
         </View>
         {readable ? <Ionicons name="chevron-forward" size={16} color="#6B7280" /> : <Text style={styles.readOnly}>只读</Text>}
@@ -510,11 +518,11 @@ export default function WorkerDeepCleanIntakeCard({ token, ownerId, onSubmitted 
   return <>
     <AppButton testID="worker-deep-intake-open" label="新增任务" size="compact" onPress={() => setVisible(true)} />
     <Modal visible={visible} transparent animationType="fade" onRequestClose={showsItems && !locked && receipt === null ? backToIssues : close}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[styles.backdrop, {
+      <Backdrop {...avoidanceProps} style={[styles.backdrop, {
         paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12,
       }]}>
         <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={Keyboard.dismiss} />
-        <View testID="worker-deep-intake-modal" style={styles.modal} accessibilityViewIsModal>
+        <View testID="worker-deep-intake-modal" style={[styles.modal, android && styles.androidModal]} accessibilityViewIsModal>
         {lookupIssue && property ? <WorkerIntakeIssueSupplement
           key={JSON.stringify([ownerId, property.id, lookupIssue.id])} ref={issueForm} ownerId={ownerId} token={token}
           propertyId={property.id} room={property.code} issue={lookupIssue} writable={canSupplement(lookupIssue)}
@@ -525,7 +533,7 @@ export default function WorkerDeepCleanIntakeCard({ token, ownerId, onSubmitted 
           }} /> : <>
         <WorkerIntakeFormHeader title={showsItems && receipt === null ? "新增工作" : "新增任务"} disabled={busy} onClose={showsItems && !locked && receipt === null ? cancelNewWork : close}
           onBack={showsItems && !locked && receipt === null ? backToIssues : undefined} />
-        <ScrollView key={showsItems ? "new-work" : "issues"} testID="worker-deep-intake-scroll" style={styles.scroll} keyboardShouldPersistTaps="handled"
+        <ScrollView key={showsItems ? "new-work" : "issues"} testID="worker-deep-intake-scroll" style={[styles.scroll, android && styles.androidScroll]} keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} contentContainerStyle={styles.content}>
           {receipt !== null ? <Text accessibilityRole="alert" style={styles.success}>已提交 {receipt} 项工作，等待审核。</Text> : <>
             {!hydrated ? <Text style={styles.hint}>正在检查本机草稿…</Text> : null}
@@ -639,7 +647,7 @@ export default function WorkerDeepCleanIntakeCard({ token, ownerId, onSubmitted 
           </View> : null)}
         </>}
         </View>
-      </KeyboardAvoidingView>
+      </Backdrop>
     </Modal>
   </>
 }
@@ -647,7 +655,11 @@ export default function WorkerDeepCleanIntakeCard({ token, ownerId, onSubmitted 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(17,24,39,0.44)' },
   modal: { width: '100%', maxHeight: '90%', maxWidth: 540, flexShrink: 1, backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14 },
+  // Use the available modal viewport, not the current search result count, to
+  // size the Android shell. Header/footer stay outside the scroll viewport.
+  androidModal: { height: '90%' },
   scroll: { marginTop: 12, minHeight: 0, flexShrink: 1 },
+  androidScroll: { flexGrow: 1 },
   content: { gap: 12, paddingBottom: 8 },
   footer: { paddingTop: 10 },
   workFooter: { gap: 8 },

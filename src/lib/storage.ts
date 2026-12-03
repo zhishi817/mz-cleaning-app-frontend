@@ -3,7 +3,7 @@ import {
   isDownloadableTaskCacheKey,
   pruneDownloadableTaskCaches,
 } from './downloadableCacheMaintenance'
-import { notifyAppRestartSafetyStateChanged } from './appRestartSafety'
+import { beginAppRestartStorageMutation, notifyAppRestartSafetyStateChanged } from './appRestartSafety'
 
 export function isStorageFullError(error: unknown) {
   const value = [
@@ -15,28 +15,33 @@ export function isStorageFullError(error: unknown) {
 }
 
 export async function setJson<T>(key: string, value: T) {
-  const serialized = JSON.stringify(value)
+  const done = beginAppRestartStorageMutation(key)
   try {
-    await AsyncStorage.setItem(key, serialized)
-  } catch (error) {
-    if (!isStorageFullError(error)) throw error
-    let reclaimed = null
+    const serialized = JSON.stringify(value)
     try {
-      reclaimed = await pruneDownloadableTaskCaches({ aggressive: true })
-    } catch {
-      throw error
+      await AsyncStorage.setItem(key, serialized)
+    } catch (error) {
+      if (!isStorageFullError(error)) throw error
+      let reclaimed = null
+      try {
+        reclaimed = await pruneDownloadableTaskCaches({ aggressive: true })
+      } catch {
+        throw error
+      }
+      if (!reclaimed.removedKeys.length) throw error
+      await AsyncStorage.setItem(key, serialized)
     }
-    if (!reclaimed.removedKeys.length) throw error
-    await AsyncStorage.setItem(key, serialized)
-  }
-  if (isDownloadableTaskCacheKey(key)) {
-    try {
-      await pruneDownloadableTaskCaches({ protectedKeys: [key] })
-    } catch {
-      // The cache write already succeeded. Maintenance is best-effort and must not make callers retry it.
+    if (isDownloadableTaskCacheKey(key)) {
+      try {
+        await pruneDownloadableTaskCaches({ protectedKeys: [key] })
+      } catch {
+        // The cache write already succeeded. Maintenance is best-effort and must not make callers retry it.
+      }
     }
+    notifyAppRestartSafetyStateChanged()
+  } finally {
+    done()
   }
-  notifyAppRestartSafetyStateChanged()
 }
 
 export async function getJson<T>(key: string): Promise<T | null> {
@@ -65,7 +70,12 @@ export async function readJsonState<T>(key: string): Promise<JsonStorageRead<T>>
 }
 
 export async function remove(key: string) {
-  await AsyncStorage.removeItem(key)
-  notifyAppRestartSafetyStateChanged()
+  const done = beginAppRestartStorageMutation(key)
+  try {
+    await AsyncStorage.removeItem(key)
+    notifyAppRestartSafetyStateChanged()
+  } finally {
+    done()
+  }
 }
 

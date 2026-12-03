@@ -1,5 +1,5 @@
 import React from 'react'
-import { Alert } from 'react-native'
+import { Alert, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { loadWorkerIntakeIssueBeforeImage, loadWorkerIntakeIssueDetail, loadWorkerIntakeRoomIssues, searchWorkerIntakeRooms, type WorkerDeepCleanIntakeProperty, submitWorkerDeepCleanIntake, submitWorkerIntakeIssueSupplement, uploadWorkerIntakeIssuePhoto, uploadWorkerIntakePhoto } from '../../lib/api'
@@ -211,6 +211,28 @@ test.each(['note-only', 'gallery'] as const)('camera permission denied keeps the
   expect(submit).not.toHaveBeenCalled()
 })
 
+test('shows specific descriptions for open, review and closed rows without opening issue details', async () => {
+  const m = { category: 'maintenance' as const, area: '浴室', date: '2026-11-22', action: 'supplement' as const, title: '维修问题' }
+  search.mockResolvedValueOnce([{ ...selected, assigned_tasks: [
+    { ...m, id: 'property_maintenance:open', status: 'in_progress', description_preview: '花洒切换器漏水' },
+    { ...m, id: 'property_deep_cleaning:open', category: 'deep_cleaning', status: 'pending_assignment', description_preview: '烤箱内壁有油渍' },
+    { ...m, id: 'property_maintenance:review', status: 'pending_review', description_preview: '浴室地漏堵塞' },
+    { ...m, id: 'property_maintenance:closed', action: 'view', status: 'closed', description_preview: '窗帘链条断了' },
+    { ...m, id: 'property_maintenance:empty', status: 'assigned', description_preview: null },
+  ] }])
+  const ui = mount()
+  await pick(ui)
+  expect(ui.getByText('花洒切换器漏水')).toBeTruthy()
+  expect(ui.getByText('烤箱内壁有油渍')).toBeTruthy()
+  expect(ui.getByText('暂无可显示的描述')).toBeTruthy()
+  fireEvent.press(ui.getByLabelText('待审核，1条'))
+  expect(ui.getByText('浴室地漏堵塞')).toBeTruthy()
+  fireEvent.press(ui.getByLabelText('已结案，1条'))
+  expect(ui.getByText('窗帘链条断了')).toBeTruthy()
+  expect(loadWorkerIntakeIssueDetail).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+})
+
 test('denied original hides append controls and has no retry or arbitrary media fetch', async () => {
   const id = 'property_maintenance:private'
   search.mockResolvedValueOnce([{ ...selected, assigned_tasks: [{ id, title: '检查', area: null, date: null,
@@ -325,6 +347,65 @@ test('keeps a newly staged coworker supplement local if the issue closes before 
   expect(removeOwnedMediaJson).not.toHaveBeenCalled()
   expect(ui.onSubmitted).not.toHaveBeenCalled()
   expect(submit).not.toHaveBeenCalled()
+})
+
+test('Android keeps one viewport-sized shell and a contained scroll view as search results change', async () => {
+  const os = jest.replaceProperty(Platform, 'OS', 'android')
+  try {
+    let finishSearch!: (rooms: WorkerDeepCleanIntakeProperty[]) => void
+    search.mockImplementationOnce(() => new Promise(resolve => { finishSearch = resolve }))
+      .mockResolvedValueOnce([])
+    const ui = mount()
+    fireEvent.press(ui.getByTestId('worker-deep-intake-open'))
+    await waitFor(() => expect(ui.getByTestId('worker-deep-intake-property-query').props.editable).toBe(true))
+    const shell = ui.getByTestId('worker-deep-intake-modal')
+    const scroll = ui.getByTestId('worker-deep-intake-scroll')
+    const assertStable = () => {
+      expect(ui.getByTestId('worker-deep-intake-modal')).toBe(shell)
+      expect(StyleSheet.flatten(shell.props.style)).toMatchObject({ height: '90%', maxHeight: '90%' })
+      expect(ui.getByTestId('worker-deep-intake-scroll')).toBe(scroll)
+      expect(StyleSheet.flatten(scroll.props.style)).toMatchObject({ flexGrow: 1, flexShrink: 1, minHeight: 0 })
+      expect(ui.UNSAFE_queryByType(KeyboardAvoidingView)).toBeNull()
+    }
+    assertStable()
+    fireEvent.changeText(ui.getByTestId('worker-deep-intake-property-query'), 'A')
+    fireEvent.press(ui.getByTestId('worker-deep-intake-search'))
+    await ui.findByText('正在搜索房源…')
+    assertStable()
+    await act(async () => finishSearch(Array.from({ length: 20 }, (_, i) => ({
+      id: `room-${i}`, code: `A${i}`, assigned_tasks: [],
+    }))))
+    const lastResult = within(scroll).getByTestId('worker-deep-intake-property-room-19')
+    assertStable()
+    fireEvent.press(lastResult)
+    const footer = await ui.findByTestId('worker-deep-intake-room-footer')
+    expect(within(footer).getByTestId('worker-deep-intake-confirm-new')).toBeTruthy()
+    expect(within(scroll).queryByTestId('worker-deep-intake-room-footer')).toBeNull()
+    expect(loadIssues).toHaveBeenCalledWith('tok', 'room-19')
+    assertStable()
+    fireEvent.press(ui.getByText('更换房源'))
+    fireEvent.changeText(ui.getByTestId('worker-deep-intake-property-query'), 'Z')
+    expect(ui.queryByTestId('worker-deep-intake-property-room-19')).toBeNull()
+    assertStable()
+    fireEvent.press(ui.getByTestId('worker-deep-intake-search'))
+    await ui.findByText('没有找到房源，请核对房号。')
+    assertStable()
+  } finally {
+    os.restore()
+  }
+})
+
+test('iOS retains padding keyboard avoidance and a content-sized dialog', async () => {
+  const os = jest.replaceProperty(Platform, 'OS', 'ios')
+  try {
+    const ui = mount()
+    fireEvent.press(ui.getByTestId('worker-deep-intake-open'))
+    await waitFor(() => expect(ui.getByTestId('worker-deep-intake-property-query').props.editable).toBe(true))
+    expect(ui.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBe('padding')
+    expect(StyleSheet.flatten(ui.getByTestId('worker-deep-intake-modal').props.style)).not.toHaveProperty('height')
+  } finally {
+    os.restore()
+  }
 })
 
 test('ignores out-of-order room results and permits any returned room with no assignment', async () => {

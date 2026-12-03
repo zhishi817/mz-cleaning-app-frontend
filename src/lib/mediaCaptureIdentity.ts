@@ -1,11 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { getJson, setJson, remove } from './storage'
+import { notifyAppRestartSafetyStateChanged } from './appRestartSafety'
 
 let session: { userId: string; token: string } | null = null
 export function setMediaCaptureSession(userId: string, token: string) {
+  const previous = session?.userId
   session = userId.trim() && token.trim() ? { userId: userId.trim(), token } : null
+  if (previous !== session?.userId) notifyAppRestartSafetyStateChanged()
 }
-export function clearMediaCaptureSession() { session = null }
+export function clearMediaCaptureSession() {
+  if (!session) return
+  session = null
+  notifyAppRestartSafetyStateChanged()
+}
 export function getMediaCaptureUserId() { return session?.userId || '' }
 export function assertMediaCaptureSession(token: string, owner = getMediaCaptureUserId()) {
   if (!owner || !session || owner !== session.userId || token !== session.token) {

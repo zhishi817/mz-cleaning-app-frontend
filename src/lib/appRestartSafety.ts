@@ -1,12 +1,19 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { getMediaCaptureUserId } from './mediaCaptureIdentity'
 import { listInspectionPanelDraftRecoverySnapshots } from './inspectionPanelDraftRecovery'
 
 export type AppRestartBlockerKind = 'unsaved' | 'uploading' | 'submitting' | 'storage_error' | 'state_changing'
 
+export type AppRestartDestination =
+  | { screen: 'tasks' }
+  | { screen: 'settlement' }
+  | { screen: 'inspection'; ownerId: string; taskId: string }
+
 export type AppRestartBlocker = {
   kind: AppRestartBlockerKind
   message: string
+  destination?: AppRestartDestination
 }
 
 export type AppRestartSafetyResult = {
@@ -15,7 +22,7 @@ export type AppRestartSafetyResult = {
   blockers: AppRestartBlocker[]
 }
 
-const runtimeBlockers = new Map<string, AppRestartBlocker>()
+const runtimeBlockers = new Map<string | symbol, AppRestartBlocker>()
 const listeners = new Set<() => void>()
 let generation = 0
 let reservation: symbol | null = null
@@ -29,17 +36,47 @@ const QUEUE_KEYS = new Set([
   'mzstay.cleaning_consumables_submit_queue.v2',
 ])
 
-const DRAFT_PREFIXES = [
-  'mzstay.inspection_panel_draft.v2:',
-  'mzstay.inspection_panel_feedback_draft.v1:',
-  'mzstay.inspection_post_submit_issue_draft.v1:',
-  'mzstay.cleaning_consumables_draft.v1:',
-  'mzstay.cleaning_consumables_draft.v2:',
-  'mzstay.maintenance_completion_photo_draft.v1:',
-  'mzstay.work_task_completion_photo_pending.v1:',
-  'personnel-claim-draft:v1:',
-  'feedback_form_draft_v2_',
-]
+const DRAFT_SECTIONS = [
+  ['mzstay.inspection_panel_draft.v2:', '检查与补充', 'tasks'],
+  ['mzstay.inspection_panel_feedback_draft.v1:', '检查问题反馈', 'tasks'],
+  ['mzstay.inspection_post_submit_issue_draft.v1:', '检查后补充问题', 'tasks'],
+  ['mzstay.cleaning_consumables_draft.v1:', '补品填报', 'tasks'],
+  ['mzstay.cleaning_consumables_draft.v2:', '补品填报', 'tasks'],
+  ['mzstay.maintenance_completion_photo_draft.v1:', '维修完工照片', 'tasks'],
+  ['mzstay.work_task_completion_photo_pending.v1:', '任务完工照片', 'tasks'],
+  ['personnel-claim-draft:v1:', '费用结算', 'settlement'],
+  ['feedback_form_draft_v2_', '问题反馈', 'tasks'],
+  ['worker-deep-clean-intake.v1', '新增工作', 'tasks'],
+  ['worker-intake-issue-supplement.v1:', '维修或深度清洁补充', 'tasks'],
+] as const
+
+const OWNER_PREFIX = 'mzstay.media_owner.v1:'
+const INSPECTION_DRAFT_PREFIX = DRAFT_SECTIONS[0][0]
+const INSPECTION_METADATA = new Set([
+  'captured_by_user_id', 'task_id', 'updated_at', 'property_code',
+  'room_photo_requirement', 'restock', 'restock_confirmed_sufficient', 'room_photos', 'cleaning_issue',
+])
+const ROOM_AREAS = new Set(['living', 'sofa', 'bedroom', 'kitchen', 'bathroom', 'balcony'])
+
+function storageScope(key: string) {
+  if (!key.startsWith(OWNER_PREFIX)) return { key, ownerEncoded: null }
+  const tail = key.slice(OWNER_PREFIX.length)
+  const separator = tail.indexOf(':')
+  return separator > 0
+    ? { key: tail.slice(separator + 1), ownerEncoded: tail.slice(0, separator) }
+    : { key, ownerEncoded: null }
+}
+
+function draftSection(key: string) {
+  return DRAFT_SECTIONS.find(([prefix]) => prefix.endsWith(':') || prefix.endsWith('_')
+    ? key.startsWith(prefix) : key === prefix)
+}
+
+export function beginAppRestartStorageMutation(rawKey: string) {
+  const { key } = storageScope(rawKey)
+  if (!QUEUE_KEYS.has(key) && !draftSection(key)) return () => undefined
+  return beginAppRestartUnsafeOperation('local-draft-storage', { kind: 'state_changing', message: '正在写入本地草稿或上传队列' })
+}
 
 function emit() {
   generation += 1
@@ -55,7 +92,7 @@ function cleanText(value: unknown) {
 }
 
 function addBlocker(target: AppRestartBlocker[], blocker: AppRestartBlocker) {
-  if (!target.some((item) => item.kind === blocker.kind && item.message === blocker.message)) target.push(blocker)
+  if (!target.some((item) => sameBlocker(item, blocker))) target.push(blocker)
 }
 
 function parseStoredValue(raw: string | null) {
@@ -110,42 +147,111 @@ function queueBlocker(key: string, value: any): AppRestartBlocker | null {
   return null
 }
 
-function isDraftKey(key: string) {
-  return DRAFT_PREFIXES.some((prefix) => key.startsWith(prefix))
+function sameBlocker(item: AppRestartBlocker | undefined, other: AppRestartBlocker) {
+  return item?.kind === other.kind && item.message === other.message
+    && JSON.stringify(item.destination) === JSON.stringify(other.destination)
 }
 
-function hasMeaningfulDraft(value: any) {
+function isEmptyArray(value: unknown) {
+  return Array.isArray(value) && value.length === 0
+}
+
+function isEmptyInspectionEnvelope(value: any, taskId: string): boolean {
+  // InspectionPanel writes this exact normalized envelope after opening even
+  // when no work was entered. Unknown fields/shapes and any proof, restock or
+  // confirmation remain protected. Do not remove the envelope from storage.
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  if (Object.keys(value).some(key => !INSPECTION_METADATA.has(key))) return false
+  if ((value.captured_by_user_id != null && typeof value.captured_by_user_id !== 'string')
+    || (value.property_code != null && typeof value.property_code !== 'string')
+    || typeof value.task_id !== 'string' || !taskId || value.task_id !== taskId
+    || typeof value.updated_at !== 'string' || !value.updated_at.trim()
+    || typeof value.room_photo_requirement !== 'string'
+    // The guest-arrival checkbox is an unsaved decision even without photos.
+    || !['required', 'password_only'].includes(value.room_photo_requirement)
+    || value.restock_confirmed_sufficient !== false
+    || !isEmptyArray(value.restock) || !isEmptyArray(value.cleaning_issue)) return false
+  const photos = value.room_photos
+  return !!photos && typeof photos === 'object' && !Array.isArray(photos)
+    && Object.keys(photos).length === ROOM_AREAS.size
+    && Object.keys(photos).every(key => ROOM_AREAS.has(key) && isEmptyArray(photos[key]))
+}
+
+function hasMeaningfulDraft(key: string, value: any) {
   if (value === null || value === undefined) return false
   if (Array.isArray(value)) return value.length > 0
   if (typeof value !== 'object') return cleanText(value).length > 0
-  if (Array.isArray(value.photos)) return value.photos.length > 0
-  if (Array.isArray(value.photo_references)) return value.photo_references.length > 0
+  if (key.startsWith(INSPECTION_DRAFT_PREFIX) && isEmptyInspectionEnvelope(value, key.slice(INSPECTION_DRAFT_PREFIX.length))) return false
+  const isPhotoIndex = key.startsWith('mzstay.maintenance_completion_photo_draft.v1:')
+    || key.startsWith('mzstay.work_task_completion_photo_pending.v1:')
+  if (isPhotoIndex && Object.keys(value).every(field => ['task_id', 'work_task_id', 'owner_id', 'updated_at', 'photos', 'photo_references'].includes(field))) {
+    if (isEmptyArray(value.photos) && !('photo_references' in value)) return false
+    if (isEmptyArray(value.photo_references) && !('photos' in value)) return false
+  }
   return Object.keys(value).length > 0
+}
+
+function draftBlocker(key: string, ownerEncoded: string | null, value: any, ownerId: string): AppRestartBlocker {
+  const section = draftSection(key)
+  const own = !!ownerId && encodeURIComponent(ownerId) === ownerEncoded
+  // Never show unverified account IDs, task IDs, text, paths or another
+  // owner's property. Only owner-bound inspection drafts get exact routing.
+  if (ownerEncoded && !own) return { kind: 'unsaved', message: '本机有其他账号的未完成草稿，请使用原账号处理' }
+  if (own && key.startsWith(INSPECTION_DRAFT_PREFIX)
+    && value?.captured_by_user_id === ownerId
+    && typeof value.task_id === 'string' && /^[A-Za-z0-9:_-]{1,160}$/.test(value.task_id)
+    && key === INSPECTION_DRAFT_PREFIX + value.task_id) {
+    const room = typeof value.property_code === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(value.property_code) ? value.property_code : ''
+    return {
+      kind: 'unsaved',
+      message: room ? `检查与补充 · 房号 ${room}：有未提交草稿` : '检查与补充：有未提交草稿',
+      destination: { screen: 'inspection', ownerId, taskId: value.task_id },
+    }
+  }
+  const destination = ownerId && section ? { screen: section[2] } as const : undefined
+  const workerRoom = own && value?.ownerId === ownerId && key === 'worker-deep-clean-intake.v1'
+    && typeof value.property?.code === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(value.property.code) ? value.property.code : ''
+  return { kind: 'unsaved', message: section ? `${section[1]}${workerRoom ? ` · 房号 ${workerRoom}` : ''}：有未完成的本地草稿` : '有尚未恢复或提交的检查照片草稿', destination }
 }
 
 function runtimeSnapshot() {
   return Array.from(runtimeBlockers.values())
 }
 
-async function scanPersistentBlockers() {
+async function scanPersistentBlockers(ownerId: string) {
   const blockers: AppRestartBlocker[] = []
   const getAllKeys = (AsyncStorage as any).getAllKeys
   if (typeof getAllKeys !== 'function') throw new Error('APP_RESTART_STORAGE_ENUMERATION_UNAVAILABLE')
   const keys = await getAllKeys()
-  for (const key0 of Array.isArray(keys) ? keys : []) {
-    const key = cleanText(key0)
-    if (!QUEUE_KEYS.has(key) && !isDraftKey(key)) continue
-    const value = parseStoredValue(await AsyncStorage.getItem(key))
-    if (QUEUE_KEYS.has(key)) {
+  if (!Array.isArray(keys)) throw new Error('APP_RESTART_STORAGE_ENUMERATION_INVALID')
+  for (const key0 of keys) {
+    const rawKey = cleanText(key0)
+    const { key, ownerEncoded } = storageScope(rawKey)
+    const isQueue = QUEUE_KEYS.has(key)
+    if (!isQueue && !draftSection(key)) continue
+    const value = parseStoredValue(await AsyncStorage.getItem(rawKey))
+    if (isQueue) {
+      if (value !== null && (key === 'mzstay.day_end_handover_queue.v2'
+        ? typeof value !== 'object' || Array.isArray(value)
+        : !Array.isArray(value))) throw new Error('APP_RESTART_QUEUE_SHAPE_INVALID')
       const blocker = queueBlocker(key, value)
-      if (blocker) addBlocker(blockers, blocker)
-    } else if (hasMeaningfulDraft(value)) {
-      addBlocker(blockers, { kind: 'unsaved', message: '有尚未完成的本地表单或照片草稿' })
+      if (blocker) {
+        if (ownerEncoded && encodeURIComponent(ownerId) !== ownerEncoded) {
+          addBlocker(blockers, { kind: blocker.kind, message: '本机有其他账号未完成的上传或提交，请使用原账号处理' })
+        } else {
+          addBlocker(blockers, ownerId ? { ...blocker, destination: { screen: 'tasks' } } : blocker)
+        }
+      }
+    } else if (hasMeaningfulDraft(key, value)) {
+      addBlocker(blockers, draftBlocker(key, ownerEncoded, value, ownerId))
     }
   }
-  const recoverySnapshots = await listInspectionPanelDraftRecoverySnapshots()
-  if (recoverySnapshots.length) {
-    addBlocker(blockers, { kind: 'unsaved', message: '有尚未恢复或提交的检查照片草稿' })
+  for (const snapshot of await listInspectionPanelDraftRecoverySnapshots()) {
+    const { key, ownerEncoded } = storageScope(snapshot.task_id)
+    const namespacedKey = INSPECTION_DRAFT_PREFIX + key
+    if (!isEmptyInspectionEnvelope(snapshot.draft, key)) {
+      addBlocker(blockers, draftBlocker(namespacedKey, ownerEncoded, snapshot.draft, ownerId))
+    }
   }
   return blockers
 }
@@ -161,30 +267,29 @@ export function notifyAppRestartSafetyStateChanged() {
   emit()
 }
 
-export function setAppRestartBlocker(id: string, blocker: AppRestartBlocker | null) {
-  const key = cleanText(id)
+export function setAppRestartBlocker(id: string | symbol, blocker: AppRestartBlocker | null) {
+  const key = typeof id === 'symbol' ? id : cleanText(id)
   if (!key) return
   const previous = runtimeBlockers.get(key)
   if (!blocker) {
     if (runtimeBlockers.delete(key)) emit()
     return
   }
-  if (previous?.kind === blocker.kind && previous.message === blocker.message) return
+  if (sameBlocker(previous, blocker)) return
   runtimeBlockers.set(key, blocker)
   emit()
 }
 
 export function useAppRestartBlocker(id: string, active: boolean, blocker: AppRestartBlocker) {
+  const instance = useRef(Symbol(id)).current
   const blockerRef = useRef(blocker)
   blockerRef.current = blocker
-  useEffect(() => {
-    if (!active) {
-      setAppRestartBlocker(id, null)
-      return
-    }
-    setAppRestartBlocker(id, blockerRef.current)
-    return () => setAppRestartBlocker(id, null)
-  }, [active, id, blocker.kind, blocker.message])
+  const destination = JSON.stringify(blocker.destination)
+  useLayoutEffect(() => {
+    if (!active) return
+    setAppRestartBlocker(instance, blockerRef.current)
+    return () => setAppRestartBlocker(instance, null)
+  }, [active, instance, blocker.kind, blocker.message, destination])
 }
 
 function navigationIsFocused(navigation: any) {
@@ -223,13 +328,14 @@ export function beginAppRestartUnsafeOperation(id: string, blocker: AppRestartBl
 export async function checkAppRestartSafety(): Promise<AppRestartSafetyResult> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const before = generation
+    const ownerId = getMediaCaptureUserId()
     const blockers = runtimeSnapshot()
     try {
-      for (const blocker of await scanPersistentBlockers()) addBlocker(blockers, blocker)
+      for (const blocker of await scanPersistentBlockers(ownerId)) addBlocker(blockers, blocker)
     } catch {
       addBlocker(blockers, { kind: 'storage_error', message: '无法核对本地草稿和上传队列，请稍后重试' })
     }
-    if (before === generation) {
+    if (before === generation && ownerId === getMediaCaptureUserId()) {
       return { safe: blockers.length === 0, generation: before, blockers }
     }
   }

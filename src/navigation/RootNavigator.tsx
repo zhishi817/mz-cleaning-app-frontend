@@ -11,6 +11,8 @@ import { Ionicons } from '@expo/vector-icons'
 import * as Notifications from 'expo-notifications'
 import Constants from 'expo-constants'
 import { useAuth } from '../lib/auth'
+import { getMediaCaptureUserId } from '../lib/mediaCaptureIdentity'
+import { useAppUpdateNotice } from '../components/AppUpdateNoticeProvider'
 import { useI18n } from '../lib/i18n'
 import { findWorkTaskItemByAnyId, getWorkTasksSnapshot, requestWorkTasksRefresh } from '../lib/workTasksStore'
 import { getNoticesSnapshot, initNoticesStore, subscribeNotices } from '../lib/noticesStore'
@@ -391,6 +393,7 @@ function AppTabs() {
 export default function RootNavigator() {
   const { status, token, user } = useAuth()
   const navRef = useNavigationContainerRef<any>()
+  const { registerRestartNavigation } = useAppUpdateNotice()
   const pushAskedRef = useRef(false)
   const pushListenerRef = useRef<any>(null)
   const pushResponseListenerRef = useRef<any>(null)
@@ -403,6 +406,37 @@ export default function RootNavigator() {
     userRef.current = user
     if (status !== 'signedIn') pushAskedRef.current = false
   }, [status, token, user])
+
+  useEffect(() => registerRestartNavigation?.((destination) => {
+    const activeOwner = getMediaCaptureUserId()
+    if (statusRef.current !== 'signedIn' || !activeOwner || !navRef.isReady()) return
+    if (destination.screen === 'inspection') {
+      const activeUser = userRef.current
+      if (destination.ownerId !== activeOwner || String(activeUser?.id || '').trim() !== activeOwner) return
+      const snapshot = getWorkTasksSnapshot()
+      const ownerBucket = snapshot.bucketKey?.replace(/:\d{4}-\d{2}-\d{2}~\d{4}-\d{2}-\d{2}:(?:mine|all)$/, '')
+      const task = snapshot.ready && ownerBucket?.endsWith(`:${activeOwner}`) ? snapshot.items.find((item) =>
+        item.id === destination.taskId && item.source_type === 'cleaning_tasks' && item.task_kind === 'inspection',
+      ) : null
+      const exact = task && navigationForWorkTaskEntry({
+        task,
+        fallbackTaskId: destination.taskId,
+        roleNames: roleNamesOf(activeUser),
+        activeRole: String(activeUser?.role || '').trim().toLowerCase(),
+        isTaskManager: isTaskManagerUser(activeUser),
+        isTaskInspector: isTaskInspectorUser(activeUser),
+      })
+      if (exact && exact.screen === 'InspectionPanel' && !exact.params.readOnly && exact.params.taskId === destination.taskId) {
+        navRef.navigate('Tasks', exact)
+      } else {
+        navRef.navigate('Tasks', { screen: 'TasksList' })
+      }
+    } else if (destination.screen === 'settlement') {
+      navRef.navigate('Me', { screen: 'PersonnelSettlement' })
+    } else {
+      navRef.navigate('Tasks', { screen: 'TasksList' })
+    }
+  }), [navRef, registerRestartNavigation])
 
   async function registerForPush() {
     if (Platform.OS === 'android') {

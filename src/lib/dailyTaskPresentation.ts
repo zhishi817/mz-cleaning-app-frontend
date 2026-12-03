@@ -130,7 +130,7 @@ function isSameBusinessTask(current: WorkTask, record: WorkTask) {
 
 function dailyTaskDisplayDate(task: WorkTask) {
   return isReadOnlyWorkRecord(task)
-    ? validDate(task.work_record_date) || validDate(task.scheduled_date) || validDate((task as any).date)
+    ? validDate(task.work_record_list_date) || validDate(task.work_record_date) || validDate(task.scheduled_date) || validDate((task as any).date)
     : validDate(task.scheduled_date) || validDate((task as any).date)
 }
 
