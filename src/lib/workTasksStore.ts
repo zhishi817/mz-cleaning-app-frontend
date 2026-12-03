@@ -135,6 +135,7 @@ const SAFE_PATCH_FIELDS = new Set([
   'work_record_visible',
   'work_record_state',
   'work_record_date',
+  'work_record_list_date',
   'original_scheduled_date',
   'work_record_read_only',
   'counts_as_active_task',
@@ -837,7 +838,7 @@ export function reconcileExecutionListVisibilityAfterPatch(
   const { execution_list_visible: _staleProjection, ...candidate } = next
   const projectedDate = String(
     next.work_record_visible === true
-      ? (next.work_record_date || next.scheduled_date || next.date || '')
+      ? (next.work_record_list_date || next.work_record_date || next.scheduled_date || next.date || '')
       : (next.scheduled_date || next.date || ''),
   ).slice(0, 10)
   return {
@@ -1860,7 +1861,7 @@ export async function initWorkTasksStore(params: {
 }
 
 function mapRemoteTask(t: WorkTask): WorkTaskItem {
-  const date = String(t.work_record_date || t.scheduled_date || '').slice(0, 10)
+  const date = String(t.work_record_list_date || t.work_record_date || t.scheduled_date || '').slice(0, 10)
   return redactReadOnlyWorkRecord({
     ...t,
     date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : 'unknown',

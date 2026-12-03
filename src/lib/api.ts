@@ -791,6 +791,7 @@ export type WorkTask = {
   work_record_visible?: boolean
   work_record_state?: 'active' | 'pending_review' | 'completed' | 'cancelled' | 'rescheduled' | 'reassigned' | string | null
   work_record_date?: string | null
+  work_record_list_date?: string | null
   original_scheduled_date?: string | null
   work_record_read_only?: boolean
   work_record_media_attributed?: boolean
@@ -819,6 +820,7 @@ export type WorkTask = {
   guest_ready_notification?: GuestReadyNotification | null
   guest_ready_outside_key?: GuestReadyOutsideKey | null
   property_id: string | null
+  followup_issue?: { area: string | null; description: string | null } | null
   title: string
   summary: string | null
   has_checkin_task?: boolean
@@ -856,6 +858,7 @@ export type WorkTask = {
   source_workflow_status?: string | null
   cleaning_status?: string | null
   cleaning_submission_ready?: boolean | null
+  inspection_waiting_for_cleaning?: boolean
   inspection_status?: string | null
   self_complete_progress?: {
     authoritative: true
@@ -4513,7 +4516,7 @@ export async function updateWorkTaskPhotos(
 
 export type WorkerIntakeCategory = 'maintenance' | 'deep_cleaning'
 export type WorkerIntakeIssue = {
-  id: string; title: string; category?: WorkerIntakeCategory; area: string | null; date: string | null;
+  id: string; title: string; description_preview?: string | null; category?: WorkerIntakeCategory; area: string | null; date: string | null;
   status: string; action: 'complete' | 'supplement' | 'view'; ownership?: 'mine' | 'colleague'; batch_completion_allowed?: true
 }
 export type WorkerDeepCleanIntakeProperty = { id: string; code: string; assigned_tasks: WorkerIntakeIssue[]; issues_truncated?: boolean }

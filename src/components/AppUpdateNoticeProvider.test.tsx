@@ -73,7 +73,7 @@ test('SDK确认下载后同时提供安全重启和稍后，稍后不会主动�
   first.unmount()
 
   const second = render(<AppUpdateNoticeProvider><Entry /></AppUpdateNoticeProvider>)
-  await waitFor(() => expect(second.getByText('已下载 · 下次打开可能生效')).toBeTruthy())
+  await waitFor(() => expect(second.getByText('已下载 · 等待确认重启')).toBeTruthy())
   expect(second.queryByText('更新已下载')).toBeNull()
   fireEvent.press(second.getByTestId('open-update'))
   expect(second.getByText('更新已下载')).toBeTruthy()
@@ -145,7 +145,9 @@ test('未保存输入会禁用重启并提示先保存或取消，状态清除�
   })
   const ui = render(<AppUpdateNoticeProvider><Entry /></AppUpdateNoticeProvider>)
   await waitFor(() => expect(ui.getByText('• 有未保存的测试输入')).toBeTruthy())
-  expect(ui.getByText(/完成保存、等待上传结束，或取消草稿/)).toBeTruthy()
+  expect(ui.getByText(/先处理未完成的工作/)).toBeTruthy()
+  expect(ui.queryByText(/可以现在安全重启/)).toBeNull()
+  expect(ui.getByTestId('app-update-recheck')).toBeTruthy()
   expect(ui.getByTestId('app-update-restart-now').props.accessibilityState.disabled).toBe(true)
   fireEvent.press(ui.getByTestId('app-update-restart-now'))
   expect(mockReloadAsync).not.toHaveBeenCalled()
@@ -179,7 +181,7 @@ test('下载元数据缺失时不调用reloadAsync', async () => {
     isRestarting: false,
   })
   const ui = render(<AppUpdateNoticeProvider><Entry /></AppUpdateNoticeProvider>)
-  await waitFor(() => expect(ui.getByText('已下载 · 下次打开可能生效')).toBeTruthy())
+  await waitFor(() => expect(ui.getByText('已下载 · 等待确认重启')).toBeTruthy())
   fireEvent.press(ui.getByTestId('open-update'))
   expect(ui.getByText(/正在确认已下载更新/)).toBeTruthy()
   expect(ui.getByTestId('app-update-restart-now').props.accessibilityState.disabled).toBe(true)
@@ -324,7 +326,49 @@ test('isUpdatePending先到但目标元数据晚到时保留已记录目标且�
     isDownloading: false,
   })
   const ui = render(<AppUpdateNoticeProvider><Entry /></AppUpdateNoticeProvider>)
-  await waitFor(() => expect(ui.getByText('已下载 · 下次打开可能生效')).toBeTruthy())
+  await waitFor(() => expect(ui.getByText('已下载 · 等待确认重启')).toBeTruthy())
   expect(ui.queryByText('更新已下载')).toBeNull()
   expect(JSON.parse((await AsyncStorage.getItem(APP_UPDATE_NOTICE_STORAGE_KEY)) || '{}').pending.update_id).toBe('next-update')
+})
+
+
+test('处理草稿只导航不重启，回到更新后重新核对', async () => {
+  const navigate = jest.fn()
+  function NavigationEntry() {
+    const update = useAppUpdateNotice()
+    const { registerRestartNavigation } = update
+    React.useEffect(() => registerRestartNavigation?.(navigate), [registerRestartNavigation])
+    return <Pressable testID="open-update" onPress={update.open} />
+  }
+  setAppRestartBlocker('task-note', { kind: 'unsaved', message: '补品填报：有草稿', destination: { screen: 'tasks' } })
+  mockUseUpdates.mockReturnValue({
+    downloadedUpdate: { type: 'new', updateId: 'next-update', manifest: { id: 'next-update', runtimeVersion: 'runtime-1' } },
+    isUpdatePending: true,
+    isStartupProcedureRunning: false,
+  })
+  const ui = render(<AppUpdateNoticeProvider><NavigationEntry /></AppUpdateNoticeProvider>)
+  fireEvent.press(await ui.findByLabelText('去处理：补品填报：有草稿'))
+  expect(navigate).toHaveBeenCalledWith({ screen: 'tasks' })
+  expect(mockReloadAsync).not.toHaveBeenCalled()
+  await act(async () => setAppRestartBlocker('task-note', null))
+  fireEvent.press(ui.getByTestId('open-update'))
+  await waitFor(() => expect(ui.getByTestId('app-update-restart-now').props.accessibilityState.disabled).toBe(false))
+})
+
+
+test('重新检查读取实际草稿状态，不会自行重启', async () => {
+  const key = 'mzstay.maintenance_completion_photo_draft.v1:test:task'
+  await AsyncStorage.setItem(key, JSON.stringify({ photos: [{ media_id: 'not-saved' }] }))
+  mockUseUpdates.mockReturnValue({
+    downloadedUpdate: { type: 'new', updateId: 'next-update', manifest: { id: 'next-update', runtimeVersion: 'runtime-1' } },
+    isUpdatePending: true,
+    isStartupProcedureRunning: false,
+  })
+  const ui = render(<AppUpdateNoticeProvider><Entry /></AppUpdateNoticeProvider>)
+  const recheck = await ui.findByTestId('app-update-recheck')
+  expect(ui.getByTestId('app-update-restart-now').props.accessibilityState.disabled).toBe(true)
+  await AsyncStorage.removeItem(key)
+  fireEvent.press(recheck)
+  await waitFor(() => expect(ui.getByTestId('app-update-restart-now').props.accessibilityState.disabled).toBe(false))
+  expect(mockReloadAsync).not.toHaveBeenCalled()
 })

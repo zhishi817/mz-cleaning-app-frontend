@@ -10,6 +10,7 @@ import {
   reserveAppRestart,
   subscribeAppRestartSafety,
   type AppRestartSafetyResult,
+  type AppRestartDestination,
 } from '../lib/appRestartSafety'
 import {
   acknowledgeAppliedAppUpdate,
@@ -29,6 +30,7 @@ type AppUpdateNoticeContextValue = {
   detail: string
   status: AppUpdateNoticeView['kind']
   open: () => void
+  registerRestartNavigation?: (navigate: (destination: AppRestartDestination) => void) => () => void
 }
 
 const DEFAULT_CONTEXT: AppUpdateNoticeContextValue = {
@@ -67,7 +69,7 @@ function shortId(value: unknown) {
 function copyFor(view: AppUpdateNoticeView) {
   if (view.kind === 'pending') return {
     label: '更新已下载',
-    detail: '可以现在安全重启并应用更新，也可以选择“稍后”，保存或取消当前工作后再从“我的 → 应用更新”打开。',
+    detail: '更新文件已下载。应用会先核对本地草稿及上传状态，确认可安全重启后才能应用更新。',
   }
   if (view.kind === 'applied') return {
     label: '更新完成',
@@ -121,6 +123,17 @@ export function AppUpdateNoticeProvider({ children }: { children: React.ReactNod
   const generationRef = useRef(0)
   const safetyCheckRef = useRef(0)
   const restartInFlightRef = useRef(false)
+  const restartNavigateRef = useRef<((destination: AppRestartDestination) => void) | null>(null)
+  const [canNavigateToDraft, setCanNavigateToDraft] = useState(false)
+  const registerRestartNavigation = useCallback((navigate: (destination: AppRestartDestination) => void) => {
+    restartNavigateRef.current = navigate
+    setCanNavigateToDraft(true)
+    return () => {
+      if (restartNavigateRef.current !== navigate) return
+      restartNavigateRef.current = null
+      setCanNavigateToDraft(false)
+    }
+  }, [])
   const runningUpdateId = cleanText(Updates.updateId)
   const downloaded = updateState.downloadedUpdate
   const downloadedId = downloadedUpdateId(downloaded)
@@ -208,7 +221,7 @@ export function AppUpdateNoticeProvider({ children }: { children: React.ReactNod
   const refreshRestartSafety = useCallback(() => {
     if (!visible || view.kind !== 'pending') return
     const checkId = ++safetyCheckRef.current
-    setRestartSafety((current) => ({ status: 'checking', result: current.result }))
+    setRestartSafety({ status: 'checking', result: null })
     void checkAppRestartSafety().then((result) => {
       if (safetyCheckRef.current !== checkId) return
       setRestartSafety({ status: 'ready', result })
@@ -234,7 +247,7 @@ export function AppUpdateNoticeProvider({ children }: { children: React.ReactNod
     }
     refreshRestartSafety()
     return subscribeAppRestartSafety(refreshRestartSafety)
-  }, [refreshRestartSafety, view.kind, visible])
+  }, [appState, refreshRestartSafety, view.kind, visible])
 
   const close = useCallback(() => {
     if (restartInFlightRef.current) return
@@ -315,7 +328,7 @@ export function AppUpdateNoticeProvider({ children }: { children: React.ReactNod
   const contextValue = useMemo<AppUpdateNoticeContextValue>(() => ({
     label: '应用更新',
     detail: view.kind === 'pending'
-      ? '已下载 · 下次打开可能生效'
+      ? '已下载 · 等待确认重启'
       : view.kind === 'applied'
         ? '已更新 · 查看修复内容'
         : view.kind === 'rollback_pending' || view.kind === 'rolled_back' || view.kind === 'cache_missing' || view.kind === 'emergency'
@@ -323,7 +336,8 @@ export function AppUpdateNoticeProvider({ children }: { children: React.ReactNod
           : '查看当前版本与更新说明',
     status: view.kind,
     open: () => setVisible(true),
-  }), [view.kind])
+    registerRestartNavigation,
+  }), [registerRestartNavigation, view.kind])
 
   const restartBlockers = restartSafety.result?.blockers || []
   const restartSafe = pendingDownloadReady
@@ -342,7 +356,7 @@ export function AppUpdateNoticeProvider({ children }: { children: React.ReactNod
             ? '检查更新失败，当前版本可继续使用。'
             : !pendingDownloadReady
               ? '正在确认已下载更新，暂时不能重启。'
-              : restartSafety.status === 'checking'
+              : restartSafety.status !== 'ready'
                 ? '正在核对未保存内容和上传队列…'
                 : restartSafety.result?.safe
                   ? '更新已准备好，且未发现未保存内容或进行中的上传。'
@@ -392,13 +406,27 @@ export function AppUpdateNoticeProvider({ children }: { children: React.ReactNod
                 <View style={styles.restartStatus} testID="app-update-restart-status">
                   <Text style={styles.restartStatusTitle}>{pendingStatusText}</Text>
                   {restartBlockers.map((blocker, index) => (
-                    <Text key={`${blocker.kind}-${index}`} style={styles.restartBlocker}>• {blocker.message}</Text>
+                    <View key={`${blocker.kind}-${index}`} style={styles.blockerRow}>
+                      <Text style={styles.restartBlocker}>• {blocker.message}</Text>
+                      {canNavigateToDraft && blocker.destination && restartSafety.status === 'ready' && appState === 'active' ? (
+                        <AppButton label="去处理" accessibilityLabel={`去处理：${blocker.message}`} size="compact" tone="outline"
+                          disabled={restartRequested} onPress={() => {
+                            if (restartInFlightRef.current || !blocker.destination || !restartNavigateRef.current) return
+                            close()
+                            restartNavigateRef.current(blocker.destination)
+                          }} />
+                      ) : null}
+                    </View>
                   ))}
                   {!restartSafe && restartSafety.status === 'ready' && restartBlockers.length ? (
-                    <Text style={styles.restartHelp}>请先选择“稍后”，回到相关页面完成保存、等待上传结束，或取消草稿，再重新打开“我的 → 应用更新”。</Text>
+                    <Text style={styles.restartHelp}>请先处理未完成的工作，再返回检查；不要为了更新卸载 App 或清除数据。</Text>
                   ) : null}
                   {restartError ? <Text style={styles.restartError}>{restartError}</Text> : null}
                 </View>
+              ) : null}
+              {view.kind === 'pending' && pendingDownloadReady && restartSafety.status === 'ready' && restartBlockers.length > 0 ? (
+                <AppButton label="重新检查" testID="app-update-recheck" tone="secondary" disabled={restartRequested || appState !== 'active'}
+                  onPress={() => { setRestartError(null); refreshRestartSafety() }} fullWidth />
               ) : null}
               {view.kind === 'pending' ? (
                 <AppButton
@@ -444,7 +472,8 @@ const styles = StyleSheet.create({
   noteEmpty: { fontSize: 13, lineHeight: 19, color: '#6B7280' },
   restartStatus: { padding: 12, gap: 6, borderRadius: 12, backgroundColor: '#F9FAFB', borderWidth: hairline(), borderColor: '#E5E7EB' },
   restartStatusTitle: { fontSize: 13, lineHeight: 19, fontWeight: '800', color: '#374151' },
-  restartBlocker: { fontSize: 12, lineHeight: 18, color: '#92400E' },
+  blockerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  restartBlocker: { flex: 1, fontSize: 12, lineHeight: 18, color: '#92400E' },
   restartHelp: { fontSize: 12, lineHeight: 18, color: '#6B7280' },
   restartError: { fontSize: 12, lineHeight: 18, fontWeight: '700', color: '#B91C1C' },
 })

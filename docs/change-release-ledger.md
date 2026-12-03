@@ -1,5 +1,331 @@
 # Change Release Ledger
 
+## CRL-20261203-002 — Keep one active card for the same checkout inspection turnover
+
+- **Repository:** `mobile`
+- **Status:** ready
+- **Board:** MZ-057
+- **Request:** One card for the same turnover and inspector, whether the cleaner's materials have arrived or not.
+- **Outcome:** The active card retains the submitted inspection phase and shows pending cleaning evidence separately; no duplicate completed card for that exact phase.
+
+### Implementation
+
+- Display a single 「待清洁提交」 cue on the active task when the server explicitly marks it; never show it on the read-only work record. Leave key/video and phase history rendering and all write actions unchanged. Older backends omit the flag without changing the prior UI.
+
+### Files / Areas
+
+- `src/lib/api.ts` — optional display-only field.
+- `src/screens/tabs/TasksScreen.tsx` — render badge on the active card only.
+- `src/screens/tabs/TasksScreen.test.tsx` — actual list render before and after video persistence.
+- `docs/change-release-ledger.md` — scoped evidence.
+
+### Impact / Dependencies
+
+- Paired with `root/CRL-20261203-002`; backend does the merge and sets the optional hint.
+- No dependencies, schema, permissions or native configuration change; no release or OTA.
+
+### Validation
+
+- `jest --runInBand --no-cache src/screens/tabs/TasksScreen.test.tsx`: 104 passed, including inspector and manager variants before/after video upload.
+- `tsc -p tsconfig.json --noEmit`: PASS. Exact App Dev base `44b0c5bb020a7888e952691b7348c34ab58d4ae2`.
+- Deployed Dev/device and production verification: not run.
+
+### Risks / Release Notes
+
+- No database change, status override or duplicate media submission. Real-world paired Dev acceptance is still pending; rollback is a revert of the scoped source change.
+- Git state: local scoped worktree; uncommitted, unpushed; no PR, merge, deployment or OTA.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/lib/api.ts` — SHA-256: `2437fec3949ce3c9a99831c96b1b22199dbc4266b0562f89689c12178ed2068d`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `2064548dda4029d2e3be10cdd6dc102384c85512458cc79964c7d2f3ee62edbb`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `8cf1f0c2e3ea0a3febaca71c3fe39f4b3ba0e546e422a5aca72e0e75dd8f51bb`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `97dd9a6896a25369b3d08fbfde207bf09c1f6c0ce7e03c55e33e729a8ac9a88a`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `9ad9bca55deb3d346da4e27ba984b72c016e6c084459234515ba8bd83181df05`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `ad6f77fa001e7ef6f64057fac1438dfd07b74dd228d5fd4a2fee26acf5929c0d`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `f1d13e7faf8eab3f4518ea552d690afa143d2e43000deff0e9a4193d19ad6b52`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `fc0eecea08dd6744313229cff336d3098d7e4bee4ee638f36739272da94a648d`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `87e28707e20c45fdab2d5c84daa5bf2800c1c372dd461f8a6cd07eb8daec4f16`
+
+### Release Attempts
+
+#### RA-20261203-015
+
+- Repository: `mobile`
+- Selected CRLs: `CRL-20261203-002`, `CRL-20261203-003`, `CRL-20261203-004`, `CRL-20261203-006`, `CRL-20261203-007`
+- Selected CRL identities: `mobile/CRL-20261203-002`, `mobile/CRL-20261203-003`, `mobile/CRL-20261203-004`, `mobile/CRL-20261203-006`, `mobile/CRL-20261203-007`
+- Intended action: `commit`
+- Branch: `codex/mz-six-dec03`
+- Base: `origin/Dev@44b0c5bb020a7888e952691b7348c34ab58d4ae2`; fetched at `2026-12-03T08:17:34Z`
+- Candidate patch SHA-256: `b74122b5fc01842bdb6278d6fd249f32c3e60aec9ffe64d511b14f898b55a09c`; exact staged patch, excluding ledger metadata.
+- Commit SHA: `338e0b7d0b9a1fbfd02784c8744f00ceac5e2888`; exact reviewed content commit; only this ledger receipt follows.
+- Dependencies: none
+- Paired deployment: root RA-20261203-014 / 3b80c58f991d80667c1c46c7016903b92e49d77d; separately verified for complete 057/068/123 workflow. Additive API fields with backwards compatibility; commit does not require deployment. Later release must align both repos and deploy Root first. No new DB migration.
+- Required validation: `PASS`; final exact branch npm run check:ci exit 0: TypeScript, lint, ledger/range harness, button contract, 8 fast suites/167 tests, 101 full suites/1,185 tests; additional focused task screens 134/134 and restart safety 17/17. No device/OTA verification.
+- Shared-hunk review: `PASS` for mechanical scope; each staged non-ledger hunk has exactly one selected owner, including shared API fields, task-card render/tests and technician modal render/tests. Independent review checked the final staged content.
+- Generated-file review: `PASS`; only source, tests and ledger, no dependencies, output/cache/generated artifacts, DB or native config changes.
+- Technical state: `committed`; exact content staged and committed locally.
+- User authorization: `selected-for-commit`; local commit only for this exact selection. Push requires separately authorized exact branch and commit SHA.
+- Independent review: `GO` for exact local commit only; independent review confirmed the guest-arrival-only draft blocker correction and the privacy boundary on patch b74122b5fc01842bdb6278d6fd249f32c3e60aec9ffe64d511b14f898b55a09c, conditional on full combined CI subsequently passing.
+- Action conclusion: `GO`; blockers: none for commit. Push approval pending. No push, PR, merge, deployment, or OTA.
+
+## CRL-20261203-003 — MZ-068 list date for late checkout evidence
+
+- **Repository:** `mobile`
+- **Status:** local candidate; not staged, committed, pushed, merged, or deployed
+- **Updated:** 2026-12-03 (Melbourne)
+- **Request:** 补传挂钥匙视频时，手机任务列表只在原任务日期展示；详情保留实际记录日期。
+- **Outcome:** The task calendar consumes an explicit list-only date when the server provides one, retaining the original execution timestamp, immutable identity, and the old behavior for older API responses.
+
+### Implementation
+
+- Previous behavior: history records always used the actual work record day as their calendar bucket.
+- New behavior: list grouping and list cache use the optional server work record list date first. Exact record identity, action authorization, and detail timestamps keep using the recorded evidence.
+
+### Files / Areas
+
+- `src/lib/api.ts` — optional additive list date in work-task type.
+- `src/lib/dailyTaskPresentation.ts` — list reconciliation follows the server bucket.
+- `src/lib/workTasksStore.ts` — normal and patched list item mapping follows the optional field.
+- `src/lib/workTasksStore.test.ts` — tests calendar day and retained actual timestamp on grouped fetch.
+- `docs/change-release-ledger.md` — independent change record.
+
+### Impact / Dependencies
+
+- Uses the additive field from `root/CRL-20261203-003`; falls back to existing record/scheduled dates if field is absent. No native dependency, database change, or production data mutation.
+- Other task classes and real deferred task dates are not changed.
+
+### Validation
+
+- Pinned base: `origin/Dev@44b0c5b`.
+- Targeted Jest: PASS, 2 suites/99 tests. Deployed Dev app, real device and OTA not run.
+- `tsc --noEmit`, ledger coverage 5/5 and `git diff --check`: PASS.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/lib/api.ts` — SHA-256: `695a20ed235f8204263fa56d274d8693f898c2187418d94e96e6c98b970caa1e`
+- `src/lib/dailyTaskPresentation.ts` — SHA-256: `2cb089a2f6a17ed8d045dea608929432ccf588bc81d2b34ca79b6732886f8b8b`
+- `src/lib/workTasksStore.test.ts` — SHA-256: `7f371bb2e9123af8654748063e74cf9b1ae5415b2f2c029330d4c6a6a31a6da3`
+- `src/lib/workTasksStore.ts` — SHA-256: `62f857e20d71455be01fff188c8746333681219f9732adac63a7f8d9f51ee1ce`
+- `src/lib/workTasksStore.ts` — SHA-256: `8c2aa9d382b60c18a868c039cfc69688a7c911f9bb4a448a7dc51ea26b9191a8`
+- `src/lib/workTasksStore.ts` — SHA-256: `baf7ed1405360d259e66c44d982697bc98411ef2a1007dc48bf451f960de8894`
+
+## CRL-20261203-004 — MZ-123 show the actual issue on the task card
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Board:** MZ-123
+- **Request:** Prepare next-batch maintenance and deep-cleaning cards with visible task titles and distinguish the area from the work, including on the selected-room issue list.
+- **Outcome:** Collapsed cards show the concise issue inline beside the task-type badge; expanded cards show the description and a distinct area row. The selected-room issue list shows each screened description without opening details.
+
+### Implementation
+
+- Preserve property code, task type, assignment/review status, expand affordance, role visibility, navigation and same-property distinct work items.
+- Show screened details returned by the paired backend. Only an absent projection from old servers may display usable legacy summary; explicit null suppresses both raw summary and legacy area; do not promote a bare area label or JSON wrapper to the task description. Missing descriptions are explicitly labelled, not fabricated. Selected-room preview uses the existing row layout and role/action rules for open, review, and closed groups. Daily necessities and external maintenance stay unchanged.
+
+### Files / Areas
+
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — prefer the original issue preview in the selected-room list.
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.test.tsx` — verify group previews without per-row API calls.
+- `src/lib/api.ts` — type the additive follow-up projection.
+- `src/lib/propertyFollowupTaskDisplay.ts` — resolve title, work text, area and legacy fallback.
+- `src/lib/propertyFollowupTaskDisplay.test.ts` — validate area-only, structured and missing descriptions and legacy/daily-necessity behavior.
+- `src/screens/tabs/TasksScreen.tsx` — show the issue inline with its task-type badge using the existing task-content typography; keep a distinct area in the expanded card.
+- `src/screens/tabs/TasksScreen.test.tsx` — actual Tasks screen component rendering for same-property assigned/review work.
+- `docs/change-release-ledger.md` — scope and validation record.
+
+### Impact / Dependencies
+
+- Additive optional field from `root/CRL-20261203-004`; deploy backend first in a later authorized release for complete descriptions.
+- No native, configuration, dependencies, schema, writes, navigation changes, or inclusion in the December 3 OTA.
+
+### Validation
+
+- TypeScript passed; focused Jest passed 108 tests across the display helper and actual Tasks screen; selected-room intake Jest passed 20 tests including direct preview for all four groups. Full check:ci passed (101 suites, 1164 tests). Original selected-room UI preview captured from a Dev fixture; the combined candidate has not been verified on a device. Independent pre-commit review not run.
+- Prepared from Mobile `origin/Dev@44b0c5bb020a7888e952691b7348c34ab58d4ae2`, verified against GitHub. No commit, push, PR, merge, or OTA.
+- Risk and rollback: UI fallback preserves readable legacy descriptions when available; removing the UI change restores the previous card. Only synthetic task data in tests.
+- Combined privacy regression checks explicit null in both collapsed and expanded task cards; old servers with an absent field retain the legacy fallback.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/lib/api.ts` — SHA-256: `2e96d6eb6b0e2239dac28b5e0cb284150daaba4cca513218ab7dfddb6dc7d463`
+- `src/lib/api.ts` — SHA-256: `bd52a31aa81d66479b37b12eed43d99e464721a30417f4d111711ad502f276d7`
+- `src/lib/propertyFollowupTaskDisplay.test.ts` — SHA-256: `1364d30a8c31b9a749c8337e34ba7dd79280dd90d9225d1fc3f2d7652f60c553`
+- `src/lib/propertyFollowupTaskDisplay.test.ts` — SHA-256: `f939c78c92ca2dde8fdaec9d46fa2795570719e53ed459bc71fafadfd79760dc`
+- `src/lib/propertyFollowupTaskDisplay.ts` — SHA-256: `7abfe3ab04428615f6663acb4d7bf104698a7e8d1cecf1c007cb85b09b1111bf`
+- `src/lib/propertyFollowupTaskDisplay.ts` — SHA-256: `f231ca2151a6dce9d12b7ad55e97d74cf79447f5fe259077d19584c6d90601b0`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `1bad0b63a0e3905045f3b594ada72772acf74412219fe370b22972a4ff0a758c`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `1e742bada9b357cc0397be65bb5f994b27f6ba8e90486cbdf2a8e2fb2a195b09`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `27cbcb4fa4f7b0b70cf0cba33ae268ba4c6947ff5780c9900815e958d434b07d`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `3ff9e43b4f6a79d058b234833b67b45fbfe3e6286315ca4935b3b2c2f2bb3c56`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `750e6c0cf0919a0f3a4ff10efee6eb6d1b919f42b2f4bae3a94423a5f6abe0aa`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `839b97e674bf85c3691aebf482e565b892111d4a21e13fde4eb07ca8d918be5d`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `bd397d83b824e632fb5addbdd374b265e20ae5b64b6380a316e189b9425ef3e4`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.test.tsx` — SHA-256: `e24719bd3857250f665c36a2c8173a0f14fbfa7100b2122ce16efa72550f12da`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `17c5c72b1856ca888f0c50df44569eb721d710f3588ff3ce311327fe4a7a6ed3`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `922c8abafebfdaf7ad2695905299baa82de9fd773594c022c71273770dd71e5e`
+
+## CRL-20261203-006 — MZ-083 actionable safe OTA restart checks
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Board:** MZ-083
+- **Request:** Fix a downloaded OTA prompt that disabled restart with a generic draft warning, while preserving unfinished user work.
+- **Outcome:** A verified empty inspection scaffold does not block restart. Real or uncertain work still blocks, and the prompt names the workflow and points to the existing page where possible.
+
+### Implementation
+
+- Match the normalized no-work inspection envelope (no restock entries or confirmation, no room or issue media, and no unexpected fields). Never rely on server status or remove data to turn red into green. Enumerate live and stored blockers, including owner-namespaced queue/draft records, and invalidate a restart check when draft/queue storage or file recovery changes.
+- Distinguish transport upload from business save. A per-mount runtime guard cannot be removed by a different mounted instance. Fail closed on storage failures and unstable generations. Do not enable restart for unresolved persisted media or claim replay compatibility between different OTA versions.
+- Pending dialog uses conditional status, recheck and explicit navigation only. An owner-bound exact inspection may show its room code; other accounts receive generic notices, no IDs or room details. Use the existing writable inspection route only for an exact visible task in the current account snapshot. Otherwise go to the task list. No new authorization.
+
+### Files / Areas
+
+- `src/lib/appRestartSafety.ts`, `src/lib/appRestartSafety.test.ts` — variants of draft/queue blockers, storage and instance guard, privacy, tests.
+- `src/lib/storage.ts` — protect related AsyncStorage writes from start through completion.
+- `src/lib/mediaCaptureIdentity.ts` — notify safety when owner identity changes.
+- `src/lib/inspectionPanelDraftRecovery.ts` — bracket writes and cleanup in the file recovery area.
+- `src/components/AppUpdateNoticeProvider.tsx`, `src/components/AppUpdateNoticeProvider.test.tsx` — conditional copy, processing entry, recheck, explicit native reload guard retained.
+- `src/navigation/RootNavigator.tsx` — use existing task, inspection or settlement routes for the processing entry.
+- `docs/change-release-ledger.md` — scope and exact evidence.
+
+### Impact / Dependencies
+
+- Mobile only, all OTA users. No API, schema, permission, App Store/TestFlight, project dependency or native configuration changes, production access, commit or release. No overlap with MZ-123 or MZ-142 layouts.
+- Storage keys/data are unchanged; no destructive migration, cleanup, or secret/real task details in tests. Removing this scoped patch restores previous checks. Legacy/malformed schemas remain conservatively blocked.
+- Candidate base: `origin/Dev@44b0c5bb020a7888e952691b7348c34ab58d4ae2`. Local unstaged changes only; not selected for commit or approved for push.
+
+### Validation
+
+- Local focused suites cover downloaded/current OTA state, exact own inspection and scoped/foreign account behavior, clean/cancelled states, asynchronous writes, malformed records and partially uploaded media. Final focused verification passed (4 suites, 37 tests). Full `check:ci` passed (101 suites, 1,171 tests; ledger, TypeScript, lint with existing warnings, and button audit passed). Final changed-file checks and ledger audit passed.
+- No real-device or network-loss test; OTA native API mocked, no simulator update or staff target changed. Actual source of the reported phone's warning is not verified.
+- Integrated review correction: guest-arrival confirmation alone is meaningful work (both owned draft and recovery snapshot), not empty inspection scaffolding.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/components/AppUpdateNoticeProvider.test.tsx` — SHA-256: `334caa119b5d418a40126051c05ad9153e1eae481a269bde1b0eace50391d73c`
+- `src/components/AppUpdateNoticeProvider.test.tsx` — SHA-256: `3bf3e584cc31d87d52da6610a292c2fca315e88aed4c69982907fa77d911c711`
+- `src/components/AppUpdateNoticeProvider.test.tsx` — SHA-256: `6eefbc7d96f994c15b75d1e4e2a7895c1967e27179c3d1349dfd6a917b371398`
+- `src/components/AppUpdateNoticeProvider.test.tsx` — SHA-256: `9b9cd93ca8667ee48274384100702fb87575114924bb064fa2ae7c4e88d5fe52`
+- `src/components/AppUpdateNoticeProvider.test.tsx` — SHA-256: `f06c403f2e9efcb8d43cae8306dd49e5a036b40e3b94523444f7cc014dd47cdc`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `148262d25de6a7d21f110ece5dcee3f14c606045fcff519d90ed7081caa8ef11`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `16d2f557977ddcba3eff4c4ee643ef1d74228557191c78a5c42afc0f4d6988e9`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `1bfd5bcc0adba2d4d80c8f711ad4b7056916d3c8194bbf886e2e2923a21d6305`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `35ef99e87ac0cdfa4638995d4a788ddcd975f1f5a54a35415efdc613bef7df79`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `436deb75222a6117aba924d2b3bcd46fc6873986c72e4165bea05bad48bd48ea`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `597b2ab6d32d472621ec2fb3c05920c1953ea0e35094fcb0a4b2b87eefb1ee79`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `5ebfe8c9ad0b58ead043e083c93b77b215e48e338acd16a3ad5f57d989e7198e`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `90b96dd46c8809bcd8e705e142c37be3def0e912ae35a515ee1fdebf3c2b6180`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `a8922e06302dfdf132fed72b09adced1720a25d6ba9748fa433a094faa70e37c`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `e647a3570350ba2dc1c1868b1f30aba15b7a3b05b2edfc6f82fe4b3a86d4124d`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `e667dae15c3edbc080d0f0095480441fb318147c7162354bd6a839a07c108c1a`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `ec2ef2496ecd77f924cb38e55994d2f9364b8fef1b0fbe37dd466b82ef6cf022`
+- `src/components/AppUpdateNoticeProvider.tsx` — SHA-256: `f5adae95bce61ad9851f3e71f0d2771c4e61ee48e0203546b20b928c56238ca4`
+- `src/lib/appRestartSafety.test.ts` — SHA-256: `27916b28d0e3cd4689a9a1ac07c5d26e1c2f62f547d46ceddad66ed96c297f19`
+- `src/lib/appRestartSafety.test.ts` — SHA-256: `3d6718e5188c68b98f9c47dd872d6fc9d02a2c77cf4e9f07e7273d54e9d07e67`
+- `src/lib/appRestartSafety.test.ts` — SHA-256: `915581d0bf1ccd1bbb8671672df1f53f9265ed2a3f34a66c4cc9d0ae596a619f`
+- `src/lib/appRestartSafety.test.ts` — SHA-256: `dad34f0acd02cb09d38374ce243652d61ad6c049a9d0df53e9dcbc46c026535a`
+- `src/lib/appRestartSafety.test.ts` — SHA-256: `f8e29c8bdf5381fca960fd1cf19405a9305669d0ea664e208e0aa99c8d5cf5ba`
+- `src/lib/appRestartSafety.ts` — SHA-256: `05f8c282202a965c6a100839e470a2dcd3f5a233b2656cca7d6ffc6aa9e4bafc`
+- `src/lib/appRestartSafety.ts` — SHA-256: `0849d271f25500665c30c4a584ec1b1b9663f81ca1109cd17acf0a4dbd7fc250`
+- `src/lib/appRestartSafety.ts` — SHA-256: `2f415cb8d4bf4710eb38dafabab1e5c20ad9182f6a105f3bd6fc68d288d689bb`
+- `src/lib/appRestartSafety.ts` — SHA-256: `3011646ffec598f30aad96ea4e4ed12eb2b8945b610b02279b953046a78cec00`
+- `src/lib/appRestartSafety.ts` — SHA-256: `3d74da46a7ed3f8bf41db28a6ffe08306748efea2b1470b9f237a06d8bcf6736`
+- `src/lib/appRestartSafety.ts` — SHA-256: `3ffe7e259c5e75d8027695f51ca5e40ee73aef31cf8d7850ba11d8792a2a19eb`
+- `src/lib/appRestartSafety.ts` — SHA-256: `481c4e9eaabd9852262b48eb431d6329862236b4e22b4a35adc5c2fc714378b0`
+- `src/lib/appRestartSafety.ts` — SHA-256: `7e3c2d01a833029bc42cffe35a50f37c129d0bcda67ef08a4d55a8892a6eb7ed`
+- `src/lib/appRestartSafety.ts` — SHA-256: `9651a69767dc65f4eeed2745f15081490e7e9dd05881fd6765ce48b3b1b885e0`
+- `src/lib/appRestartSafety.ts` — SHA-256: `9a7cd582a73dae0c29739e74e225e57bf474ceae41995a1b89fb48eb721d0b4a`
+- `src/lib/appRestartSafety.ts` — SHA-256: `9f4f079f53519ea38f1ce4a0006833414830928b7bd9620b59f0ed2cbb9da5c3`
+- `src/lib/appRestartSafety.ts` — SHA-256: `ab04d32320bcf33e6d9ecb725461bcd75a78d9cb92149982b5d7f75ae912a778`
+- `src/lib/appRestartSafety.ts` — SHA-256: `b24519430e9a5b2c7be4d2718f00b41db5be3026295054adb160864cd0cb31ff`
+- `src/lib/appRestartSafety.ts` — SHA-256: `b46558d68db37016e3f52d63c7e63c53c13bc0ef200ef01b58036891cc45aa19`
+- `src/lib/appRestartSafety.ts` — SHA-256: `b59b75a5c8a303a082847da0f926c45792c888a1ab9e0ff3fa62360890cc9c4e`
+- `src/lib/appRestartSafety.ts` — SHA-256: `d0701dd98e3f7011f4b20ac2fe428eaacd35e79afba61cc199e7d417c0337e86`
+- `src/lib/appRestartSafety.ts` — SHA-256: `d1e49ebbf94d3312bb510d6b2f5fd00d0b796eb67a09c5a17e01ccec6fbab6b1`
+- `src/lib/appRestartSafety.ts` — SHA-256: `de416a35442e271d090c49f808a4b38a46bf785f174c0e383ccfb3b3a37f8366`
+- `src/lib/appRestartSafety.ts` — SHA-256: `e7e705172e5c4697a6f41c61688414e79bc98d273838bcd2d8c36f3885f15f02`
+- `src/lib/appRestartSafety.ts` — SHA-256: `fb80bd06ab2d6eb0394fb7ae507699a2a70d3f2ec19d067c6f45042fb2642df1`
+- `src/lib/appRestartSafety.ts` — SHA-256: `fc4c604090db7b95624da84db9ff51731ad11675167370921819837147a77c29`
+- `src/lib/inspectionPanelDraftRecovery.ts` — SHA-256: `6d7bc4ab8dcaefa6e85dcb18f4bcd3a9d07818df504aa9df2b14b4bf4ee88bb6`
+- `src/lib/inspectionPanelDraftRecovery.ts` — SHA-256: `a0357d0b1ed4806f5dab6ad4b5819698b70267221f5bf686b2e59fda68b54331`
+- `src/lib/inspectionPanelDraftRecovery.ts` — SHA-256: `dad85bebebde7f95ec8b78802681072e8cdf923e62d5ba618a40286d489b6390`
+- `src/lib/inspectionPanelDraftRecovery.ts` — SHA-256: `fae674df0bd707ddd7fa129d8bb59cda6e5d0e022433596f97eabb4e545b7be4`
+- `src/lib/mediaCaptureIdentity.ts` — SHA-256: `0ae837d8fd1025c22b9fca753ec252f1d1126fbbee8aa3cd2aa2792f030bd9b1`
+- `src/lib/mediaCaptureIdentity.ts` — SHA-256: `6362e535753eaa1606b3acd96687df8f7a15876e0b58274b7a80e999d9d375b8`
+- `src/lib/mediaCaptureIdentity.ts` — SHA-256: `72c7ada2022bc8c6540341f01b566d452768c1c0669f776528952f6dccd4d83a`
+- `src/lib/mediaCaptureIdentity.ts` — SHA-256: `c26abdbc1884e59ab654f0e19dfd6c90afc86ffe7c1f6d1487b4d575addfcb1c`
+- `src/lib/storage.ts` — SHA-256: `24e99f137d51349b68584911c416a610d549e318ecc5688bff788bdabeb39440`
+- `src/lib/storage.ts` — SHA-256: `33154516e98d27d68862fa67e1cc622e6557412a7b701ae4c230679669fb1d4f`
+- `src/lib/storage.ts` — SHA-256: `37517aed2b7915298971f30d6b732daa01b99bb1daca6e63cef9ed010e8a6fc9`
+- `src/lib/storage.ts` — SHA-256: `53351d4b0de3ad6b14e6b846214bbe4cf52acb001095de7f1654c780ade7833f`
+- `src/lib/storage.ts` — SHA-256: `77abf9c156f8d4946f895059695ae5111993fa5af535ab7d6616d4bf64eeaa01`
+- `src/lib/storage.ts` — SHA-256: `8151647a66af18968c0ae5eb6b83271c3841fd6bb862fcfec522a6eb9b4fa9c5`
+- `src/lib/storage.ts` — SHA-256: `e63cb97a5980354ecc496b6477ecd4476255bf760ba7302913268ddb0cd4ac6f`
+- `src/lib/storage.ts` — SHA-256: `e72d1cbba522313e411bf906ccf1ddaca2630bff27b8905b02c678d716286f92`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `0828842d252498eb8d5ad90990bb9b15a2ed6c9949389d6e46985b4679a4ae80`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `582aaa626e4a394c393f230084c995daab2c9c1ab3a296b167885856ce4252c6`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `a44a0badfea3d28ebfe8d8e4f1b8c73cd72493d1a96f72b491dd73a73dbfabe1`
+
+## CRL-20261203-007 — MZ-142 stabilize Android technician intake layout
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Board:** MZ-142
+- **Request:** Prevent the Android technician's New Task modal from jumping during room search.
+- **Outcome:** The Android shell is sized by the available modal viewport; search results change only the inner scroll content.
+
+### Implementation
+
+- Android React Native Modal already uses native `ADJUST_RESIZE`. Do not apply an additional JS keyboard height adjustment to that window. Keep iOS padding avoidance, modal transition and all dismissal actions.
+- Use the same Android shell height with no candidates, loading, multiple candidates, empty results and selected-room content. Preserve scroll and fixed footer, existing row presentation (including separate MZ-123 changes), input behavior, stale search guards, task actions, submission, drafts and photos.
+- Source-backed cause candidates: changing search result height could recenter the previous content-sized dialog; a second keyboard fitting mechanism could independently change available height. No claim of device-confirmed root cause.
+
+### Files / Areas
+
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — Android-specific shell and keyboard layout only.
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.test.tsx` — Android state-transition layout/scroll contract and unchanged iOS contract.
+- `docs/change-release-ledger.md` — evidence and release boundaries.
+
+### Impact / Dependencies
+
+- Mobile-only UI; no API, DB, production, dependency, role, task-state, native bundle or media contract change.
+- Risk: smaller native viewport with keyboard or landscape could constrain the scroll region; confirm keyboard open/close, long results, changing rooms, and no clipping in actual Android (particularly reported device).
+- Rollback: revert only this CRL to restore previous modal sizing and keyboard wrapper. Tests use synthetic room fixtures and no secrets or logs.
+
+### Validation
+
+- Local candidate at App Dev `44b0c5bb020a7888e952691b7348c34ab58d4ae2`. Unstaged/uncommitted; no PR, release, or OTA.
+- Focused component regression: 21 passed, including Android search/loading/20 candidates/selection/change room/no results using one shell, and preserved iOS padding avoidance. Full `npm run check:ci` passed: ledger/range harness, TypeScript, lint, button contract, 8 fast suites/166 tests, and 101 full suites/1,161 tests. `git diff --check` and 3/3 ledger path coverage passed.
+- Android emulator, physical Android, iOS simulator, physical iOS, EAS/native build and real weak-network checks not run in this worktree. No true-device root cause or acceptance is claimed.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.test.tsx` — SHA-256: `795b36134d8d1bffe8042e500dd6772701c8cad9a7de5a9b21909755c3978b91`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.test.tsx` — SHA-256: `dc1b1de0c0f0e854669fb6cd2cb8ec237663b0bec758531b8804bdda835e85cc`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `47a2730278ac7d97680d76c48d258a2236378ebdbda772738df1d6d80761d683`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `5911f0802bd9aa6cbf2e7b9f19bdd258a9aa70e2125cb2d5a025de16736b54fb`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `805625057031e0bf1913d48dd4642233f3bba61263111987449eee185ec526d2`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `855d1efada158b2feefb9f0660a0286601645a0a411491bcb88cf6a1921815e9`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `996d5f56847de46cb511b3f809960abcc07c287999b5db566cba740270c448e4`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `9dda971fa1861fb3b5be517bb773dcf3c9d86b5df9ee2422461d9268b85920d9`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `e8229f3257e7a1ce0423d0b4e4745c25b9562f4a76b888e693e8c659ec05fbc6`
+
 ## CRL-20261201-004 — MZ-121 通讯录拨号与复制号码
 
 - **Repository:** `mobile`

@@ -62,7 +62,7 @@ import { isDailyTaskListVisible } from '../../lib/dailyTaskExecutionVisibility'
 import { normalizeHttpUrl } from '../../lib/urls'
 import { resolveKeyRequirementTags } from '../../lib/keyRequirementTags'
 import { normalizeAuMobile } from '../../lib/phone'
-import { isPropertyFollowupTask, propertyFollowupTaskDetail, propertyFollowupTaskTitle } from '../../lib/propertyFollowupTaskDisplay'
+import { isPropertyFollowupTask, propertyFollowupTaskDetail, propertyFollowupTaskTitle, propertyRepairOrDeepCleaningIssue } from '../../lib/propertyFollowupTaskDisplay'
 import {
   allRelatedSourceIdsFromTask,
   checkinTimeForDisplay,
@@ -4203,6 +4203,7 @@ function showBanner(title: string, message: string) {
               const offlineTitleSuffix = isOfflineTask && offlineTitleRaw && (!code || (!offlineTitleRaw.includes(code) && offlineTitleRaw !== code))
                 ? offlineTitleRaw
                 : ''
+              const repairOrDeepCleaningIssue = propertyRepairOrDeepCleaningIssue(task, detailPreview)
               const followupTitle = isPropertyFollowupTask(task) ? propertyFollowupTaskTitle(task) : ''
               const workRecordDate = String(task.work_record_date || '').trim().slice(0, 10)
               const originalScheduledDate = String(task.original_scheduled_date || (task.work_record_visible ? '' : task.scheduled_date) || '').trim().slice(0, 10)
@@ -4403,9 +4404,20 @@ function showBanner(title: string, message: string) {
                       </View>
                     ) : (
                       <>
-                        <View style={kindTagStyles.container}>
-                          <Text style={kindTagStyles.text}>{isKeyHandoverTask || isCheckinSiteExecution ? '检查/挂钥匙' : kind}</Text>
-                        </View>
+                        {taskCollapsed && repairOrDeepCleaningIssue ? (
+                          <View style={styles.followupIssueInline} testID={`followup-issue-inline-${task.id}`}>
+                            <View style={kindTagStyles.container}>
+                              <Text style={kindTagStyles.text}>{kind}</Text>
+                            </View>
+                            <Text style={[styles.primaryDetailText, styles.followupIssueTextLayout, !repairOrDeepCleaningIssue.title && styles.followupIssueMissing]} numberOfLines={2}>
+                              {repairOrDeepCleaningIssue.title || '未填写具体事项'}
+                            </Text>
+                          </View>
+                        ) : (
+                            <View style={kindTagStyles.container}>
+                              <Text style={kindTagStyles.text}>{isKeyHandoverTask || isCheckinSiteExecution ? '检查/挂钥匙' : kind}</Text>
+                            </View>
+                        )}
                         {showCheckout ? (
                           <View style={checkoutTagStyles.container}>
                             <Text style={checkoutTagStyles.text}>{`请确认已退${Math.max(2, Math.trunc(Number(checkoutSets || 0)))}套钥匙`}</Text>
@@ -4485,6 +4497,12 @@ function showBanner(title: string, message: string) {
 
                   {workRecordContext ? (
                     <Text style={styles.summary} numberOfLines={2}>{workRecordContext}</Text>
+                  ) : null}
+
+                  {task.inspection_waiting_for_cleaning === true && task.work_record_read_only !== true ? (
+                    <View style={taskTagStylePair('pending').container}>
+                      <Text style={taskTagStylePair('pending').text}>待清洁提交</Text>
+                    </View>
                   ) : null}
 
                   {keyHandoverPendingNotice ? (
@@ -4828,9 +4846,21 @@ function showBanner(title: string, message: string) {
                           </View>
                           <View style={styles.detailRowContent}>
                             <Text style={styles.detailRowLabel}>任务内容</Text>
-                            <Text style={styles.primaryDetailText} numberOfLines={4}>
+                            <Text style={styles.primaryDetailText} numberOfLines={repairOrDeepCleaningIssue ? undefined : 4}>
                               {standaloneTaskDetail}
                             </Text>
+                          </View>
+                        </View>
+                      ) : null}
+
+                      {repairOrDeepCleaningIssue?.area ? (
+                        <View style={styles.detailRowCard}>
+                          <View style={[styles.detailIconWrap, styles.detailIconIndigo]}>
+                            <Ionicons name="location-outline" size={moderateScale(18)} color="#4F46E5" />
+                          </View>
+                          <View style={styles.detailRowContent}>
+                            <Text style={styles.detailRowLabel}>区域</Text>
+                            <Text style={styles.addrText}>{repairOrDeepCleaningIssue.area}</Text>
                           </View>
                         </View>
                       ) : null}
@@ -5286,6 +5316,9 @@ const styles = StyleSheet.create({
   taskTitleMain: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, flex: 1, minWidth: 0 },
   taskTitleMainCompact: { width: '100%' },
   taskTitle: { flex: 1, minWidth: 0, flexShrink: 1, fontSize: moderateScale(17), lineHeight: moderateScale(22), fontWeight: '900', color: '#111827' },
+  followupIssueInline: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  followupIssueTextLayout: { flex: 1, minWidth: 0, marginTop: 0 },
+  followupIssueMissing: { color: '#64748B', fontWeight: '400' },
   taskTitleCompact: { fontSize: moderateScale(16), lineHeight: moderateScale(21) },
   taskHeroMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   taskHeroAside: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, flexShrink: 0, flexWrap: 'nowrap', alignSelf: 'flex-start' },

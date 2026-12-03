@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system'
+import { beginAppRestartUnsafeOperation } from './appRestartSafety'
 
 const RECOVERY_DIR_NAME = 'mzstay-inspection-panel-draft-recovery'
 const RECOVERY_VERSION = 1
@@ -66,26 +67,31 @@ function parseRecoveryEnvelope(raw: string, expectedTaskId?: string): Inspection
 export async function writeInspectionPanelDraftRecovery<T>(taskId: string, draft: T) {
   const key = cleanText(taskId)
   if (!key) throw new Error('INSPECTION_DRAFT_RECOVERY_TASK_MISSING')
-  const dir = ensureRecoveryDir()
-  const previous = recoveryFiles(dir, key)
-  const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-  const target = new File(dir, `${recoveryFilePrefix(key)}-${unique}.json`)
-  const temporary = new File(dir, `${recoveryFilePrefix(key)}-${unique}.tmp`)
-  const envelope: InspectionPanelDraftRecoveryEnvelope<T> = {
-    version: RECOVERY_VERSION,
-    task_id: key,
-    saved_at: new Date().toISOString(),
-    draft,
+  const done = beginAppRestartUnsafeOperation('inspection-draft-recovery', { kind: 'state_changing', message: '正在写入检查草稿恢复区' })
+  try {
+    const dir = ensureRecoveryDir()
+    const previous = recoveryFiles(dir, key)
+    const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    const target = new File(dir, `${recoveryFilePrefix(key)}-${unique}.json`)
+    const temporary = new File(dir, `${recoveryFilePrefix(key)}-${unique}.tmp`)
+    const envelope: InspectionPanelDraftRecoveryEnvelope<T> = {
+      version: RECOVERY_VERSION,
+      task_id: key,
+      saved_at: new Date().toISOString(),
+      draft,
+    }
+    temporary.write(JSON.stringify(envelope))
+    temporary.move(target)
+    if (!target.exists) throw new Error('INSPECTION_DRAFT_RECOVERY_WRITE_FAILED')
+    for (const entry of previous) {
+      try {
+        if (entry.exists) entry.delete()
+      } catch {}
+    }
+    return target.uri
+  } finally {
+    done()
   }
-  temporary.write(JSON.stringify(envelope))
-  temporary.move(target)
-  if (!target.exists) throw new Error('INSPECTION_DRAFT_RECOVERY_WRITE_FAILED')
-  for (const entry of previous) {
-    try {
-      if (entry.exists) entry.delete()
-    } catch {}
-  }
-  return target.uri
 }
 
 export async function readInspectionPanelDraftRecovery<T>(taskId: string): Promise<InspectionPanelDraftRecoveryEnvelope<T> | null> {
@@ -109,8 +115,13 @@ export async function readInspectionPanelDraftRecovery<T>(taskId: string): Promi
 export async function clearInspectionPanelDraftRecovery(taskId: string) {
   const key = cleanText(taskId)
   if (!key) return
-  for (const file of recoveryFiles(ensureRecoveryDir(), key)) {
-    if (file.exists) file.delete()
+  const done = beginAppRestartUnsafeOperation('inspection-draft-recovery', { kind: 'state_changing', message: '正在写入检查草稿恢复区' })
+  try {
+    for (const file of recoveryFiles(ensureRecoveryDir(), key)) {
+      if (file.exists) file.delete()
+    }
+  } finally {
+    done()
   }
 }
 

@@ -3560,34 +3560,39 @@ test('manager keeps FIXTURE-DEFERRED-001 reopened overdue inspection separate fr
   mockRoleState.isTaskManagerUser = previousRoleState.isTaskManagerUser
 })
 
-test('FIXTURE-KEY-001-style pending finalization shows key handover fact and separate missing-material notice', async () => {
+test.each([
+  ['admin', false], ['admin', true], ['cleaning_inspector', false], ['cleaning_inspector', true],
+] as const)('same-turnover inspection shows cleaning pending for %s (video saved: %s)', async (role, videoSaved) => {
   const store = require('../../lib/workTasksStore')
   const snapshot = store.getWorkTasksSnapshot()
   const previousItems = snapshot.items.slice()
   const previousUser = mockAuthState.user
   const previousRoleState = { ...mockRoleState }
-  mockAuthState.user = { id: 'manager-1', username: 'Manager', role: 'admin', roles: ['admin'] }
+  mockAuthState.user = { id: 'fixture-viewer', username: 'Fixture viewer', role, roles: [role] }
   mockRoleState.canSwitchTaskMode = false
-  mockRoleState.isTaskManagerUser = true
+  mockRoleState.isTaskManagerUser = role === 'admin'
   snapshot.items = [{
     ...previousItems[0],
     id: 'fixture-key-001-current',
     source_id: 'fixture-key-001-checkout',
     source_ids: ['fixture-key-001-checkout'],
     task_kind: 'inspection',
+    assignee_id: 'fixture-viewer',
+    inspector_id: 'fixture-viewer',
     task_type: 'checkout_clean',
     status: 'in_progress',
     cleaning_status: 'in_progress',
     inspection_status: 'in_progress',
     cleaning_submission_ready: false,
-    lockbox_video_url: 'https://example.invalid/fixture-key-001-lockbox.mp4',
-    key_handover: {
+    inspection_waiting_for_cleaning: true,
+    lockbox_video_url: videoSaved ? 'https://example.invalid/fixture-key-001-lockbox.mp4' : null,
+    key_handover: videoSaved ? {
       state: 'completed',
       source_task_id: 'fixture-key-001-checkout',
       completed_at: '2026-10-20T02:32:15.623Z',
       workflow_finalization_pending: true,
       missing_requirements: ['cleaning_consumables', 'cleaning_property_photo'],
-    },
+    } : null,
     property_id: 'fixture-key-001-property',
     property: { ...previousItems[0].property, id: 'fixture-key-001-property', code: 'FIXTURE-KEY-001', region: 'Southbank' },
     scheduled_date: mockTodayKey,
@@ -3606,9 +3611,17 @@ test('FIXTURE-KEY-001-style pending finalization shows key handover fact and sep
 
   try {
     await waitFor(() => {
-      expect(ui.getByText('已挂钥匙')).toBeTruthy()
-      expect(ui.getByText('挂钥匙已完成')).toBeTruthy()
-      expect(ui.getByText('资料待补：补品记录、房源照片')).toBeTruthy()
+      expect(ui.getAllByText('待清洁提交')).toHaveLength(1)
+      if (videoSaved) {
+        expect(ui.getByText('已挂钥匙')).toBeTruthy()
+        if (role === 'admin') {
+          expect(ui.getByText('挂钥匙已完成')).toBeTruthy()
+          expect(ui.getByText('资料待补：补品记录、房源照片')).toBeTruthy()
+        }
+      } else {
+        expect(ui.queryByText('已挂钥匙')).toBeNull()
+        expect(ui.queryByText('挂钥匙已完成')).toBeNull()
+      }
     })
   } finally {
     ui.unmount()
@@ -5109,5 +5122,63 @@ test('external repair list preserves its title and never renders booking badges 
   } finally {
     ui.unmount()
     snapshot.items = previous
+  }
+})
+
+
+test('assigned and review follow-ups show distinct issue titles before their card expands', async () => {
+  const store = require('../../lib/workTasksStore')
+  const snapshot = store.getWorkTasksSnapshot()
+  const previous = [...snapshot.items]
+  const previousUser = mockAuthState.user
+  const previousRoles = { ...mockRoleState }
+  mockAuthState.user = { id: 'manager', username: 'manager', role: 'admin', roles: ['admin'] }
+  mockRoleState.canSwitchTaskMode = false
+  mockRoleState.isTaskManagerUser = true
+  const base = {
+    ...previous[0], property_id: 'same-property', property: { id: 'same-property', code: 'T202' },
+    scheduled_date: mockTodayKey, work_record_visible: false, execution_list_visible: true,
+    task_type: null, assignee_id: 'worker', task_kind: 'deep_cleaning', status: 'assigned',
+  }
+  snapshot.items.splice(0, snapshot.items.length,
+    { ...base, id: 'issue-oven', source_id: 'issue-oven', source_type: 'property_deep_cleaning', summary: '厨房',
+      followup_issue: { area: '厨房', description: '烤箱需要清洁\n清理烤网' } },
+    { ...base, id: 'issue-tap', source_id: 'issue-tap', source_type: 'property_maintenance', task_kind: 'maintenance',
+      summary: '浴室', status: 'pending_review', work_record_visible: true, work_record_read_only: true,
+      work_record_date: mockTodayKey, work_record_state: 'pending_review', followup_issue: { area: '浴室', description: '更换漏水的龙头' } },
+    { ...base, id: 'issue-denied', source_id: 'issue-denied', source_type: 'property_deep_cleaning',
+      summary: '合成私密摘要', followup_issue: null })
+  const TasksScreen = require('./TasksScreen').default as React.ComponentType<any>
+  const navigation = { navigate: jest.fn(), addListener: jest.fn(() => () => {}) }
+  try {
+    const ui = render(<I18nProvider><TasksScreen navigation={navigation}
+      route={{ key: 'card-issue-display', name: 'TasksList' }} /></I18nProvider>)
+    await waitFor(() => expect(ui.getByLabelText('task-card-issue-oven')).toBeTruthy())
+    const oven = within(ui.getByLabelText('task-card-issue-oven'))
+    const tap = within(ui.getByLabelText('task-card-issue-tap'))
+    const ovenInline = within(oven.getByTestId('followup-issue-inline-issue-oven'))
+    const tapInline = within(tap.getByTestId('followup-issue-inline-issue-tap'))
+    expect(ovenInline.getByText('深清')).toBeTruthy()
+    expect(ovenInline.getByText('烤箱需要清洁')).toBeTruthy()
+    expect(tapInline.getByText('维修')).toBeTruthy()
+    expect(tapInline.getByText('更换漏水的龙头')).toBeTruthy()
+    expect(oven.queryByText('厨房')).toBeNull()
+    fireEvent.press(ui.getByLabelText('task-collapse-issue-oven'))
+    expect(oven.queryByTestId('followup-issue-inline-issue-oven')).toBeNull()
+    expect(oven.getByText('区域')).toBeTruthy()
+    expect(oven.getByText('厨房')).toBeTruthy()
+    expect(oven.getByText('烤箱需要清洁\n清理烤网')).toBeTruthy()
+    expect(tap.queryByText('浴室')).toBeNull()
+    const denied = within(ui.getByLabelText('task-card-issue-denied'))
+    expect(denied.getByText('未填写具体事项')).toBeTruthy()
+    expect(denied.queryByText('合成私密摘要')).toBeNull()
+    fireEvent.press(ui.getByLabelText('task-collapse-issue-denied'))
+    expect(denied.getByText('未填写具体事项')).toBeTruthy()
+    expect(denied.queryByText('合成私密摘要')).toBeNull()
+    expect(denied.queryByText('区域')).toBeNull()
+  } finally {
+    snapshot.items.splice(0, snapshot.items.length, ...previous)
+    mockAuthState.user = previousUser
+    Object.assign(mockRoleState, previousRoles)
   }
 })
