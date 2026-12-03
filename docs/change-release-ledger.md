@@ -61,14 +61,16 @@
 - Branch: `codex/mz-six-dec03`
 - Base: `origin/Dev@44b0c5bb020a7888e952691b7348c34ab58d4ae2`; fetched at `2026-12-03T08:17:34Z`
 - Candidate patch SHA-256: `b74122b5fc01842bdb6278d6fd249f32c3e60aec9ffe64d511b14f898b55a09c`; exact staged patch, excluding ledger metadata.
-- Dependencies: `root/CRL-20261203-002`, `root/CRL-20261203-003`, `root/CRL-20261203-004`; Root batch independently prepared, compatible pair verification pending. MZ-083 and MZ-142 are mobile-only.
+- Commit SHA: `338e0b7d0b9a1fbfd02784c8744f00ceac5e2888`; exact reviewed content commit; only this ledger receipt follows.
+- Dependencies: none
+- Paired deployment: root RA-20261203-014 / 3b80c58f991d80667c1c46c7016903b92e49d77d; separately verified for complete 057/068/123 workflow. Additive API fields with backwards compatibility; commit does not require deployment. Later release must align both repos and deploy Root first. No new DB migration.
 - Required validation: `PASS`; final exact branch npm run check:ci exit 0: TypeScript, lint, ledger/range harness, button contract, 8 fast suites/167 tests, 101 full suites/1,185 tests; additional focused task screens 134/134 and restart safety 17/17. No device/OTA verification.
 - Shared-hunk review: `PASS` for mechanical scope; each staged non-ledger hunk has exactly one selected owner, including shared API fields, task-card render/tests and technician modal render/tests. Independent review checked the final staged content.
 - Generated-file review: `PASS`; only source, tests and ledger, no dependencies, output/cache/generated artifacts, DB or native config changes.
-- Technical state: `verified`; staged and uncommitted.
+- Technical state: `committed`; exact content staged and committed locally.
 - User authorization: `selected-for-commit`; local commit only for this exact selection. Push requires separately authorized exact branch and commit SHA.
 - Independent review: `GO` for exact local commit only; independent review confirmed the guest-arrival-only draft blocker correction and the privacy boundary on patch b74122b5fc01842bdb6278d6fd249f32c3e60aec9ffe64d511b14f898b55a09c, conditional on full combined CI subsequently passing.
-- Action conclusion: `GO`; blockers: none for commit. No commit, push, deploy or OTA performed.
+- Action conclusion: `GO`; blockers: none for commit. Push approval pending. No push, PR, merge, deployment, or OTA.
 
 ## CRL-20261203-003 — MZ-068 list date for late checkout evidence
 
