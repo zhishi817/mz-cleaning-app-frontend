@@ -19,6 +19,8 @@ export type InspectionPanelMaintenanceDraft = {
   submitAsCompleted: boolean
   completionNote: string
   completionAfterPhotos: string[]
+  selfReport?: boolean
+  existingRecordId?: string | null
 }
 
 export type InspectionPanelDeepCleaningDraft = {
@@ -33,6 +35,8 @@ export type InspectionPanelDeepCleaningDraft = {
   completionOwnerId?: string | null
   completionAssigneeId?: string | null
   completionRecordId?: string | null
+  completionSelfReport?: boolean
+  completionExistingId?: string | null
   completionStartedAt: string | null
   completionEndedAt: string | null
 }
@@ -95,6 +99,8 @@ function normalizeMaintenanceDraft(item: any): InspectionPanelMaintenanceDraft |
     area: cleanText(item?.area) || null,
     detail: cleanText(item?.detail),
     media: Array.isArray(item?.media) ? item.media.map((x: any) => cleanText(x)).filter(Boolean) : [],
+    selfReport: item?.selfReport === true,
+    existingRecordId: cleanText(item?.existingRecordId) || null,
     submitAsCompleted: !!item?.submitAsCompleted,
     completionNote: cleanText(item?.completionNote),
     completionAfterPhotos: Array.isArray(item?.completionAfterPhotos) ? item.completionAfterPhotos.map((x: any) => cleanText(x)).filter(Boolean) : [],
@@ -117,6 +123,8 @@ function normalizeDeepCleaningDraft(item: any): InspectionPanelDeepCleaningDraft
     completionOwnerId: cleanText(item?.completionOwnerId) || null,
     completionAssigneeId: cleanText(item?.completionAssigneeId) || null,
     completionRecordId: cleanText(item?.completionRecordId) || null,
+    completionSelfReport: item?.completionSelfReport === true,
+    completionExistingId: cleanText(item?.completionExistingId) || null,
     completionStartedAt: cleanText(item?.completionStartedAt) || null,
     completionEndedAt: cleanText(item?.completionEndedAt) || null,
   }

@@ -847,7 +847,31 @@ export default function ManagerDailyTaskScreen(props: Props) {
         }
         if (Object.keys(patch).length) await patchWorkTaskItem(task.id, patch)
       }
-      if (changedLines.length) {
+      if (saveResult?.manager_field_notices_version === 1 && Array.isArray(saveResult.manager_field_notices)) {
+        const propertyCode = String(task?.property?.code || task?.title || '').trim()
+        for (const notice of saveResult.manager_field_notices) {
+          if (!notice?.eventId || !notice?.taskId || !notice?.body) continue
+          void prependNotice({
+            id: notice.eventId,
+            type: Array.isArray(notice.changes) && notice.changes.includes('keys') ? 'key' : 'update',
+            title: propertyCode ? `任务信息更新：${propertyCode}` : '任务信息更新',
+            summary: String(notice.body).split('\n')[0],
+            content: String(notice.body),
+            data: {
+              entity: 'cleaning_task',
+              entityId: notice.taskId,
+              action: 'open_task',
+              kind: 'cleaning_task_manager_fields_updated',
+              task_ids: [notice.taskId],
+              changed_task_id: notice.taskId,
+              changed_order_id: notice.orderId,
+              task_date: notice.taskDate,
+              property_code: propertyCode,
+              event_id: notice.eventId,
+            },
+          }).catch(() => null)
+        }
+      } else if (changedLines.length) {
         const propertyCode = String(task?.property?.code || task?.title || '').trim() || '任务'
         const propertyAddress = String(task?.property?.address || '').trim()
         const nextFieldsKey = hashText(

@@ -348,6 +348,45 @@ test('loading users can open, read and copy the bounded privacy-safe diagnostics
   }
 })
 
+test('maintenance persona shows only own repair and deep-clean count in the selected day header', async () => {
+  const store = require('../../lib/workTasksStore')
+  const snapshot = store.getWorkTasksSnapshot()
+  const actualAuth = mockAuthState.user
+  const fixtures = snapshot.items
+  const [seed] = fixtures
+  mockAuthState.user = { ...actualAuth, role: 'maintenance_staff', roles: ['maintenance_staff'] }
+  const task = (id: string, patch: any = {}) => ({ ...seed, id, source_id: id, source_type: 'property_maintenance',
+    task_kind: 'maintenance', execution_list_visible: true, ...patch })
+  snapshot.items = [
+    task('own-repair'), task('own-external', { source_type: 'external_maintenance_orders' }),
+    task('coworker', { assignee_id: 'u2' }), task('unassigned', { assignee_id: null }),
+    task('other-date', { scheduled_date: '2026-11-04', date: '2026-11-04' }),
+    task('own-offline', { source_type: 'manual_work_task', task_kind: 'offline' }),
+    task('own-deep', { source_type: 'property_deep_cleaning', task_kind: 'deep_cleaning' }),
+    task('coworker-deep', { source_type: 'property_deep_cleaning', task_kind: 'deep_cleaning', assignee_id: 'u2' }),
+    seed,
+  ]
+  const TasksScreen = require('./TasksScreen').default as React.ComponentType<any>
+  const createScreen = () => render(<I18nProvider><TasksScreen navigation={{ navigate: jest.fn(), addListener: jest.fn(() => () => {}) }}
+    route={{ key: 'tasks-own-count', name: 'TasksList' }} /></I18nProvider>)
+  const worker = createScreen()
+  try {
+    await waitFor(() => expect(worker.getByTestId('tasks-own-work-count')).toHaveTextContent('我的任务 3 项'))
+    expect(worker.queryByText(/^入住＋退房/)).toBeNull()
+    expect(worker.queryByText(/^在办 .*完成/)).toBeNull()
+  } finally {
+    worker.unmount()
+    snapshot.items = fixtures
+    mockAuthState.user = actualAuth
+  }
+  const cleaner = createScreen()
+  try {
+    expect(cleaner.queryByTestId('tasks-own-work-count')).toBeNull()
+    expect(cleaner.getByText(/^入住＋退房/)).toBeTruthy()
+    expect(cleaner.getByText(/^在办 .*完成/)).toBeTruthy()
+  } finally { cleaner.unmount() }
+})
+
 test('tasks screen defaults tasks collapsed, shows guest request, and expands details', async () => {
   const TasksScreen = require('./TasksScreen').default as React.ComponentType<any>
 
@@ -5028,4 +5067,47 @@ test('admin manager view shows MSQ warehouse key card for Southbank work even wh
   mockAuthState.user = { id: 'u1', username: 'tester', role: 'cleaner', roles: ['cleaner'] }
   mockRoleState.canSwitchTaskMode = false
   mockRoleState.isTaskManagerUser = false
+})
+
+test.each(['maintenance_staff', 'cleaner'])('worker intake entry is role-specific on the Tasks list: %s', async (role) => {
+  const previousUser = mockAuthState.user
+  mockAuthState.user = { ...previousUser, role, roles: [role] }
+  const TasksScreen = require('./TasksScreen').default
+  const ui = render(<I18nProvider><TasksScreen navigation={{ navigate: jest.fn(), addListener: jest.fn(() => () => undefined) }} route={{ params: {} }} /></I18nProvider>)
+  try {
+    if (role === 'maintenance_staff') expect(await ui.findByTestId('worker-deep-intake-open')).toBeTruthy()
+    else expect(ui.queryByTestId('worker-deep-intake-open')).toBeNull()
+    expect(ui.queryByTestId('quick-create-open')).toBeNull()
+  } finally {
+    ui.unmount()
+    mockAuthState.user = previousUser
+  }
+})
+
+test('external repair list preserves its title and never renders booking badges for appointment hours', async () => {
+  const snapshot = require('../../lib/workTasksStore').getWorkTasksSnapshot()
+  const previous = snapshot.items
+  const base = previous[0]
+  snapshot.items = [
+    { ...base, id: 'normal-booking', start_time: '10:00', end_time: '12:00' },
+    {
+      ...base, id: 'external-repair', source_type: 'external_maintenance_orders', source_id: 'ext-id',
+      task_kind: 'maintenance', title: '外部维修示例 · 门锁', start_time: '10:00', end_time: '12:00',
+      property: null, summary: '检查松动',
+    },
+  ]
+  const TasksScreen = require('./TasksScreen').default
+  const ui = render(<I18nProvider><TasksScreen navigation={{ navigate: jest.fn(), addListener: jest.fn(() => () => {}) }}
+    route={{ key: 'external-repair-card', name: 'TasksList' }} /></I18nProvider>)
+  try {
+    const external = within(await ui.findByLabelText('task-card-external-repair'))
+    expect(external.getByText('外部维修示例 · 门锁')).toBeTruthy()
+    expect(external.getByText('外部维修')).toBeTruthy()
+    expandTask(ui, 'external-repair')
+    expect(external.queryByText(/退房|入住/)).toBeNull()
+    expect(within(ui.getByLabelText('task-card-normal-booking')).getByText(/退房 入住/)).toBeTruthy()
+  } finally {
+    ui.unmount()
+    snapshot.items = previous
+  }
 })

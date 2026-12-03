@@ -138,6 +138,10 @@ function noticeSemanticKey(n: { id?: any; title?: any; summary?: any; content?: 
   const fieldsKey = normText(data?.fields_key)
   if (kind === 'guest_checked_out' && propertyCode && checkedOutAt) return `guest_checked_out:${propertyCode}:${checkedOutAt}`
   if (kind === 'guest_checked_out_cancelled' && propertyCode) return `guest_checked_out_cancelled:${propertyCode}:${checkedOutAt}`
+  if (kind === 'cleaning_task_manager_fields_updated' && data?.changed_task_id) {
+    // Server-authoritative notices have an event per operation and changed task.
+    return `manager_fields_target:${normText(data.event_id || n.id)}`
+  }
   if (kind === 'cleaning_task_manager_fields_updated' && propertyCode) {
     const changesKey = managerFieldsChangeKey(n)
     if (changesKey) return `manager_fields:${propertyCode}:${changesKey}`

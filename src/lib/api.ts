@@ -9,6 +9,7 @@ type Json = any
 type AuthenticatedRequestOptions = {
   skipAuthInvalidation?: boolean
   skipImageCompression?: boolean
+  fieldSelfWork?: boolean
 }
 
 function authenticatedHeaders(
@@ -97,7 +98,7 @@ async function trackedFetch(input: string, init: RequestInit = {}) {
   }
 }
 
-async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: number) {
+async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: number, exactRequestUrl = false) {
   const controller = new AbortController()
   const timer = setTimeout(() => {
     try {
@@ -108,7 +109,9 @@ async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: num
   if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-cache')
   if (!headers.has('Pragma')) headers.set('Pragma', 'no-cache')
   try {
-    const res = await trackedFetch(input, { ...init, headers, cache: 'no-store', signal: controller.signal })
+    // RN's whatwg-fetch rewrites GET URLs by adding a cache-buster for cache:'no-store'.
+    // Exact-path private media still requests no-store via headers, without rewriting the URL.
+    const res = await trackedFetch(input, { ...init, headers, ...(exactRequestUrl ? {} : { cache: 'no-store' as const }), signal: controller.signal })
     const authHeader = headers.get('Authorization')
     const skipAuthInvalidation = String(headers.get('X-Skip-Auth-Invalidation') || '').trim() === '1'
     if (res.status === 401 && authHeader && !skipAuthInvalidation) notifyAuthInvalidated('session_expired')
@@ -885,6 +888,7 @@ export type WorkTask = {
     status: string
     available_actions: string[]
   } | null
+  maintenance_before_photo_urls?: string[] | null
   maintenance_workflow?: {
     domain: 'internal' | 'external'
     status: 'pending_assignment' | 'assigned' | 'in_progress' | 'pending_review' | 'closed' | 'cancelled' | string
@@ -1452,6 +1456,40 @@ export async function markGuestCheckedOutByTasks(token: string, params: { task_i
   const res = lastRes as Response
   if (!res.ok) throw new Error(await parseErrorMessage(res))
   return (await parseJsonOrThrow(res)) as any
+}
+
+// A one-use handoff keeps notification routing and the destination detail
+// on the same authorized receipt without persisting it or changing list scope.
+let followupNavigationReceipt: { token: string; id: string; view: 'mine' | 'all'; task: WorkTask; expiresAt: number } | null = null
+
+export function rememberFollowupNavigationReceipt(token: string, id: string, view: 'mine' | 'all', task: WorkTask) {
+  followupNavigationReceipt = { token, id, view, task, expiresAt: Date.now() + 5000 }
+}
+
+export function consumeFollowupNavigationReceipt(token: string, id: string, view: 'mine' | 'all') {
+  const receipt = followupNavigationReceipt
+  followupNavigationReceipt = null
+  return receipt && receipt.expiresAt > Date.now() && receipt.token === token
+    && receipt.id === id && receipt.view === view ? receipt.task : null
+}
+
+// A typed 404 means the exact endpoint checked visibility; an older server
+// has no such route. Never use the broad fallback after a real denial.
+export async function getFollowupWorkTask(token: string, id: string, view: 'mine' | 'all'): Promise<WorkTask | null> {
+  const urls = buildUrlCandidates(`mzapp/work-tasks/detail/${encodeURIComponent(id)}?view=${view}`)
+  for (const url of urls) {
+    const response = await fetchWithTimeout(url, { headers: authenticatedHeaders(token) }, 10000)
+    if (response.status === 404) {
+      const body = await response.json().catch(() => null)
+      if (body?.code === 'work_task_detail_not_found') return null
+      continue
+    }
+    if (!response.ok) throw new ApiError('任务详情加载失败', response.status)
+    const body = await parseJsonOrThrow(response)
+    if (!body?.task || body.task.id !== id) throw new Error('任务详情返回格式不正确')
+    return body.task as WorkTask
+  }
+  throw new ApiError('当前服务器不支持单条任务详情', 404, 'WORK_TASK_DETAIL_UNSUPPORTED')
 }
 
 export async function listWorkTasks(token: string, params: { date_from: string; date_to: string; view?: 'mine' | 'all' }) {
@@ -2133,7 +2171,7 @@ export async function uploadCleaningMedia(
   meta?: Record<string, string | undefined | null>,
   options?: AuthenticatedRequestOptions,
 ) {
-  const urls = buildUrlCandidates('cleaning-app/upload')
+  const urls = buildUrlCandidates(options?.fieldSelfWork ? 'cleaning-app/field-self-work/upload' : 'cleaning-app/upload')
   if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
   const preparedFile = options?.skipImageCompression ? file : await prepareImageUpload(file)
   if (!new File(preparedFile.uri).exists) throw new ApiError('本地文件已丢失，请重新拍摄', 0, 'MISSING_LOCAL_FILE', false)
@@ -4164,6 +4202,39 @@ export async function listDeepCleaningExecutors(token: string): Promise<Array<{ 
   return rows.map((row: any) => ({ id: String(row.id || ''), name: String(row.name || row.id || '') })).filter((row) => row.id)
 }
 
+export async function checkDeepCleaningRecordCompletionAccess(token: string, propertyId: string, sourceTaskId: string, allowSelf = false,
+  existingRecordId?: string | null, onExisting?: (items: Array<{id:string;areas:string[];detail:string}>) => void) {
+  const unavailable = '暂时无法核实深清完工权限，照片和文字已保留，请联网后重试。'
+  if (!propertyId || !sourceTaskId) throw new Error('无法确认深清对应的检查任务，照片和文字已保留。请返回原任务核对。')
+  const paths = buildUrlCandidates(`deep-cleaning/record-completion-access?property_id=${encodeURIComponent(propertyId)}&source_task_id=${encodeURIComponent(sourceTaskId)}${allowSelf ? '&self_report=1' : ''}${existingRecordId ? `&existing_record_id=${encodeURIComponent(existingRecordId)}` : ''}`)
+  try {
+    for (const url of paths) {
+      const response = await fetchWithTimeout(url, { method: 'GET', headers: { Authorization: `Bearer ${token}`, 'X-Skip-Auth-Invalidation': '1' } }, 15000)
+      if (response.status === 404) continue
+      if (response.status === 403) throw new ApiError('', 403, await responseErrorCode(response))
+      if (!response.ok) throw await toApiErrorFromResponse(response)
+      const body = await parseJsonOrThrow(response)
+      if (body?.can_record_completion === true) {
+        if (body.self_report === true && onExisting) onExisting((Array.isArray(body.existing) ? body.existing : []).filter((item:any) =>
+          typeof item?.id === 'string' && typeof item.detail === 'string' && Array.isArray(item.areas) && item.areas.every((area:unknown) => typeof area === 'string')))
+        return body.self_report === true ? 'self' as const : undefined
+      }
+      break
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      throw new Error('当前登录已失效，深清照片和文字仍保留。请用原账号重新登录后再试。')
+    }
+    if (error instanceof ApiError && error.code === 'deep_cleaning_action_forbidden') {
+      throw new Error('当前账号不能从检查反馈直接登记深清完工。照片和文字已保留，请联系管理员或线下经理协助登记。')
+    }
+    if (error instanceof ApiError && error.code === 'property_feedback_source_task_forbidden') {
+      throw new Error('当前账号无权从这张检查任务登记深清完工。照片和文字已保留，请核对原任务。')
+    }
+  }
+  throw new Error(unavailable)
+}
+
 export async function getDeepCleaningRecoveryContext(token: string, recordId: string, sourceTaskId: string) {
   const urls = buildUrlCandidates(`deep-cleaning/records/${encodeURIComponent(recordId)}/recovery-context?source_task_id=${encodeURIComponent(sourceTaskId)}`)
   if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
@@ -4179,7 +4250,7 @@ export async function getDeepCleaningRecoveryContext(token: string, recordId: st
 export async function recordDeepCleaningCompletion(token: string, params: {
   recordId: string; operationId: string; assigneeId: string; propertyId: string; areas: string[]; detail: string
   beforePhotos: string[]; afterPhotos: string[]; note?: string | null
-  sourceTaskId?: string | null; clientItemId?: string | null; existingRecord?: boolean; startedAt?: string | null; endedAt?: string | null
+  sourceTaskId?: string | null; clientItemId?: string | null; existingRecord?: boolean; selfReport?: boolean; startedAt?: string | null; endedAt?: string | null
 }) {
   const urls = buildUrlCandidates(`deep-cleaning/records/${encodeURIComponent(params.recordId)}/workflow/record_complete`)
   if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
@@ -4188,7 +4259,9 @@ export async function recordDeepCleaningCompletion(token: string, params: {
     response = await fetchWithTimeout(url, {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ operation_id: params.operationId, assignee_id: params.assigneeId,
-        completion_photo_urls: params.afterPhotos, completion_note: params.note || null,
+        completion_photo_urls: params.afterPhotos,
+        ...(params.selfReport ? {self_report:{property_id:params.propertyId,source_task_id:params.sourceTaskId},
+          ...(params.existingRecord && params.beforePhotos.length ? {before_photo_urls:params.beforePhotos} : {})} : {}), completion_note: params.note || null,
         ...(params.startedAt ? { started_at: params.startedAt } : {}), ...(params.endedAt ? { ended_at: params.endedAt } : {}),
         ...(!params.existingRecord ? { initial_report: { property_id: params.propertyId, areas: params.areas, detail: params.detail, photo_urls: params.beforePhotos,
           ...(params.sourceTaskId ? { source_task_id: params.sourceTaskId } : {}), ...(params.clientItemId ? { client_item_id: params.clientItemId } : {}) } } : {}) }),
@@ -4299,6 +4372,124 @@ export async function appendWorkTaskCompletionPhotos(
   return (await parseJsonOrThrow(res)) as { ok: boolean; completion_photo_urls: string[] }
 }
 
+export type WorkerVisitContact = { name: string; phone_au: string | null }
+
+export type WorkerVisitContext =
+  | { kind: 'internal'; scheduled_date: string | null; property: { code: string | null; address: string | null; access_guide_link: string | null; wifi_ssid: string | null; wifi_password: string | null }; cleaners: string[]; inspectors: string[]; cleaner_contacts?: WorkerVisitContact[]; inspector_contacts?: WorkerVisitContact[] }
+  | { kind: 'external'; scheduled_date: string | null; address: string | null; contact_name: string | null; contact_phone: string | null; start_time: string | null; end_time: string | null }
+
+export async function getWorkerVisitContext(token: string, taskId: string): Promise<WorkerVisitContext | null> {
+  const urls = buildUrlCandidates(`mzapp/work-tasks/${encodeURIComponent(taskId)}/worker-visit-context`)
+  if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
+  for (let index = 0; index < urls.length; index += 1) {
+    const res = await fetchWithTimeout(urls[index], { method: 'GET', headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }, 15000)
+    if (res.status === 404 && index + 1 < urls.length) continue
+    if (res.status === 403 || res.status === 404) return null
+    if (!res.ok) throw await toApiErrorFromResponse(res)
+    const result = await parseJsonOrThrow(res) as WorkerVisitContext
+    if (result?.kind === 'external' || (result?.kind === 'internal' && result.property && Array.isArray(result.cleaners) && Array.isArray(result.inspectors))) return result
+    return null
+  }
+  return null
+}
+
+export type WorkerCorrection = {
+  revision: string
+  description: string
+  note: string
+  before_photo_urls: string[]
+  after_photo_urls: string[]
+}
+
+export type WorkerCorrectionPatch = Pick<WorkerCorrection, 'revision'> & Partial<Omit<WorkerCorrection, 'revision'>>
+
+export async function workerCorrection(token: string, taskId: string, patch?: WorkerCorrectionPatch): Promise<WorkerCorrection | null> {
+  const urls = buildUrlCandidates(`mzapp/work-tasks/${encodeURIComponent(taskId)}/worker-correction`)
+  if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
+  for (let index = 0; index < urls.length; index += 1) {
+    const res = await fetchWithTimeout(urls[index], {
+      method: patch ? 'PATCH' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, ...(patch ? { 'Content-Type': 'application/json' } : {}) },
+      ...(patch ? { body: JSON.stringify(patch) } : {}),
+    }, 15000)
+    if (res.status === 404 && index + 1 < urls.length) continue
+    if (!patch && (res.status === 403 || res.status === 404)) return null
+    if (!res.ok) throw await toApiErrorFromResponse(res)
+    const result = await parseJsonOrThrow(res) as WorkerCorrection
+    if (typeof result?.revision !== 'string' || !result.revision || typeof result.description !== 'string' || typeof result.note !== 'string'
+      || !Array.isArray(result.before_photo_urls) || !result.before_photo_urls.every((value) => typeof value === 'string')
+      || !Array.isArray(result.after_photo_urls) || !result.after_photo_urls.every((value) => typeof value === 'string')) {
+      throw new Error('任务编辑数据格式异常，请刷新后重试')
+    }
+    return result
+  }
+  return null
+}
+
+const repairBeforePath = (taskId: string) => `mzapp/work-tasks/${encodeURIComponent(taskId)}/repair-before-photos`
+
+export async function canAppendRepairBeforePhoto(token: string, taskId: string): Promise<boolean> {
+  const urls = buildUrlCandidates(repairBeforePath(taskId))
+  for (let index = 0; index < urls.length; index += 1) {
+    const res = await fetchWithTimeout(urls[index], { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }, 12000)
+    if (res.status === 404 && index + 1 < urls.length) continue
+    if (!res.ok) return false
+    return (await parseJsonOrThrow(res))?.can_append === true
+  }
+  return false
+}
+
+export type RepairBeforePhotoOrigin = { origin: 'gallery' } | {
+  origin: 'camera'; captured_by_user_id: string; camera_launched_at: string; camera_returned_at: string
+}
+
+export async function appendRepairBeforePhoto(token: string, taskId: string, file: { uri: string; name: string; mimeType: string }, mediaId: string, origin: RepairBeforePhotoOrigin): Promise<string[]> {
+  const urls = buildUrlCandidates(repairBeforePath(taskId))
+  for (let index = 0; index < urls.length; index += 1) {
+    const body = new FormData()
+    body.append('media_id', mediaId)
+    for (const [key, value] of Object.entries(origin)) body.append(key, value)
+    body.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as any)
+    const res = await fetchWithTimeout(urls[index], { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body }, 30000)
+    if (res.status === 404 && index + 1 < urls.length) continue
+    if (!res.ok) throw await toApiErrorFromResponse(res)
+    const result = await parseJsonOrThrow(res) as { reference?: string; before_photo_urls?: string[] }
+    if (!result?.reference?.startsWith('mzapp/worker-repair-before/') || !Array.isArray(result.before_photo_urls)
+      || !result.before_photo_urls.every(value => typeof value === 'string') || !result.before_photo_urls.includes(result.reference)) {
+      throw new Error('维修前照片保存未确认')
+    }
+    return result.before_photo_urls
+  }
+  throw new Error('没有可用的照片保存地址')
+}
+
+export async function uploadWorkerCorrectionPhoto(
+  token: string,
+  taskId: string,
+  file: { uri: string; name: string; mimeType: string },
+  fields: { stage: 'before' | 'after'; media_id: string } & (
+    { origin: 'gallery' } | ({ origin: 'camera'; captured_by_user_id: string } & (
+      { captured_at: string; camera_launched_at?: never; camera_returned_at?: never }
+      | { captured_at?: string; camera_launched_at: string; camera_returned_at: string }
+    ))
+  ),
+): Promise<string> {
+  const urls = buildUrlCandidates(`mzapp/work-tasks/${encodeURIComponent(taskId)}/worker-correction/photos`)
+  if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
+  for (let index = 0; index < urls.length; index += 1) {
+    const body = new FormData()
+    for (const [key, value] of Object.entries(fields)) body.append(key, value)
+    body.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as any)
+    const res = await fetchWithTimeout(urls[index], { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body }, 30000)
+    if (res.status === 404 && index + 1 < urls.length) continue
+    if (!res.ok) throw await toApiErrorFromResponse(res)
+    const result = await parseJsonOrThrow(res) as { reference?: string }
+    if (typeof result?.reference !== 'string' || !result.reference) throw new Error('照片上传未返回可用引用')
+    return result.reference
+  }
+  throw new Error('没有可用的照片上传地址')
+}
+
 export async function updateWorkTaskPhotos(
   token: string,
   taskId: string,
@@ -4318,4 +4509,228 @@ export async function updateWorkTaskPhotos(
   const res = lastRes as Response
   if (!res.ok) throw new Error(await parseErrorMessage(res))
   return (await parseJsonOrThrow(res)) as { ok: boolean; photo_urls: string[] }
+}
+
+export type WorkerIntakeCategory = 'maintenance' | 'deep_cleaning'
+export type WorkerIntakeIssue = {
+  id: string; title: string; category?: WorkerIntakeCategory; area: string | null; date: string | null;
+  status: string; action: 'complete' | 'supplement' | 'view'; ownership?: 'mine' | 'colleague'; batch_completion_allowed?: true
+}
+export type WorkerDeepCleanIntakeProperty = { id: string; code: string; assigned_tasks: WorkerIntakeIssue[]; issues_truncated?: boolean }
+export type WorkerDeepCleanIntakeItem =
+  | { item_id: string; category: WorkerIntakeCategory; related_decision: 'new_work'; area: string; description: string; note: string; before_photo_urls: string[]; after_photo_urls: string[] }
+  | { item_id: string; category: 'deep_cleaning'; related_decision: 'complete_original'; work_task_id: string; note?: string; before_photo_urls?: string[]; after_photo_urls: string[] }
+  | { item_id: string; category: 'maintenance'; related_decision: 'complete_original'; work_task_id: string; note?: string; after_photo_urls: string[] }
+export type WorkerDeepCleanIntakeReceipt = { item_id: string; category: WorkerIntakeCategory; record_id: string; task_id: string; status: 'pending_review' }
+
+async function workerIntakeRequest(token: string, route: string, init: RequestInit, timeout: number) {
+  const urls = buildUrlCandidates(`mzapp/worker-deep-clean-intake${route}`)
+  if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
+  for (let index = 0; index < urls.length; index += 1) {
+    const res = await fetchWithTimeout(urls[index], { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } }, timeout)
+    if (res.status === 404 && index + 1 < urls.length) continue
+    if (!res.ok) throw await toApiErrorFromResponse(res)
+    return await parseJsonOrThrow(res)
+  }
+  throw new Error('没有可用的任务服务地址')
+}
+
+export async function searchWorkerDeepCleanIntake(token: string, query: string) {
+  const result = await workerIntakeRequest(token, `/options?q=${encodeURIComponent(query)}`, { method: 'GET', cache: 'no-store' }, 15000)
+  if (!Array.isArray(result?.properties)) throw new Error('房源数据暂不可用')
+  return result.properties as WorkerDeepCleanIntakeProperty[]
+}
+
+export async function searchWorkerIntakeRooms(token: string, query: string) {
+  const result = await workerIntakeRequest(token, `/options?q=${encodeURIComponent(query)}&room_only=1`, { method: 'GET', cache: 'no-store' }, 15000)
+  if (!Array.isArray(result?.properties)) throw new Error('房源数据暂不可用')
+  return result.properties.flatMap((room: any) => typeof room?.id === 'string' && room.id && typeof room.code === 'string' && room.code
+    ? [{ id: room.id, code: room.code }] : []) as Pick<WorkerDeepCleanIntakeProperty, 'id' | 'code'>[]
+}
+
+export async function loadWorkerIntakeRoomIssues(token: string, propertyId: string) {
+  const result = await workerIntakeRequest(token, `/issues?property_id=${encodeURIComponent(propertyId)}`, { method: 'GET', cache: 'no-store' }, 15000)
+  if (result?.id !== propertyId || typeof result.code !== 'string' || !Array.isArray(result.assigned_tasks)) {
+    throw new Error('未获得该房源的问题记录')
+  }
+  return result as WorkerDeepCleanIntakeProperty
+}
+
+export async function uploadWorkerIntakePhoto(token: string, file: { uri: string; name: string; mimeType: string }, fields: {
+  property_id: string; visit_id: string; item_id: string; media_id: string; stage: 'before' | 'after'
+} & WorkerIntakeIssuePhotoOrigin) {
+  const body = new FormData()
+  for (const [key, value] of Object.entries(fields)) body.append(key, value)
+  body.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as any)
+  const result = await workerIntakeRequest(token, '/photos', { method: 'POST', body }, 30000)
+  if (typeof result?.reference !== 'string' || !result.reference) throw new Error('未获得照片引用')
+  return result.reference as string
+}
+
+export type WorkerIntakeIssueBeforePhoto = { id: string; url: string }
+export type WorkerIntakeIssueDetail = { id: string; description: string | null; before_photos: WorkerIntakeIssueBeforePhoto[] }
+const workerIssueBeforeUri = (taskId: string, propertyId: string, photoId: string) =>
+  `/mzapp/worker-deep-clean-intake/issues/${encodeURIComponent(taskId)}/before-photos/${photoId}?property_id=${encodeURIComponent(propertyId)}`
+
+export async function loadWorkerIntakeIssueDetail(token: string, taskId: string, propertyId: string): Promise<WorkerIntakeIssueDetail> {
+  const result = await workerIntakeRequest(token, `/issues/${encodeURIComponent(taskId)}/detail?property_id=${encodeURIComponent(propertyId)}`, { method: 'GET', cache: 'no-store' }, 15000)
+  if (result?.id !== taskId || (result.description !== null && typeof result.description !== 'string') || !Array.isArray(result.before_photos)
+    || result.before_photos.length > 32 || result.before_photos.some((photo: any) => typeof photo?.id !== 'string'
+      || !/^[a-f0-9]{64}$/.test(photo.id) || photo.url !== workerIssueBeforeUri(taskId, propertyId, photo.id))) {
+    throw new Error('未获得该问题的原始内容')
+  }
+  return { id: taskId, description: result.description, before_photos: result.before_photos.map(({ id, url }: WorkerIntakeIssueBeforePhoto) => ({ id, url })) }
+}
+
+function parseWorkerIssueImageLocation(value: string) {
+  // RN's stock URL implementation preserves the native-reported spelling rather
+  // than normalizing every component. Parse the small allowed URL form explicitly.
+  const parts = /^(https?):\/\/([a-z0-9.-]+(?::[0-9]{1,5})?|\[[0-9a-f:]+\](?::[0-9]{1,5})?)(\/[^?#]+)\?([^?#]+)$/i.exec(value)
+  if (!parts) return null
+  try {
+    const segments = parts[3].slice(1).split('/').map(segment => decodeURIComponent(segment))
+    if (segments.some(segment => !segment || segment === '.' || segment === '..' || /[\\/%?#\s\x00-\x1f\x7f]/.test(segment))) return null
+    // The issued media link has exactly one property_id. Enforce the same
+    // parameter name and value; reject duplicate, extra and malformed queries.
+    const query = /^property_id=([^&=]+)$/.exec(parts[4])
+    if (!query) return null
+    const propertyId = decodeURIComponent(query[1])
+    if (!propertyId || /[\\/%?#&=+\s\x00-\x1f\x7f]/.test(propertyId)) return null
+    return [parts[1].toLowerCase(), parts[2].toLowerCase(), segments, propertyId]
+  } catch {
+    return null
+  }
+}
+
+function matchesWorkerIssueImageLocation(expected: string, actual: string) {
+  const left = parseWorkerIssueImageLocation(expected)
+  const right = parseWorkerIssueImageLocation(actual)
+  return !!left && !!right && JSON.stringify(left) === JSON.stringify(right)
+}
+
+export async function loadWorkerIntakeIssueBeforeImage(token: string, taskId: string, propertyId: string, photo: WorkerIntakeIssueBeforePhoto) {
+  if (!/^[a-f0-9]{64}$/.test(photo.id) || photo.url !== workerIssueBeforeUri(taskId, propertyId, photo.id)) throw new Error('照片范围不匹配')
+  // Access is evaluated for every viewing session. Do not use the generic proxy, file cache,
+  // user-provided absolute URLs or URL fallbacks for cross-staff original issue media.
+  const [uri] = buildUrlCandidates(photo.url)
+  if (!uri || !/^https?:\/\//i.test(uri)) throw new Error('照片地址暂不可用')
+  const response = await fetchWithTimeout(uri, {
+    method: 'GET', redirect: 'error', headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-store, no-cache' },
+  }, 15000, true)
+  if (!response.ok) throw await toApiErrorFromResponse(response)
+  if (response.redirected || !response.url || !matchesWorkerIssueImageLocation(uri, response.url)) throw new Error('照片响应位置不匹配')
+  if (!/^image\/jpeg(?:;|$)/i.test(response.headers.get('Content-Type') || '')) throw new Error('照片响应类型无效')
+  const declared = Number(response.headers.get('Content-Length') || 0)
+  if (declared > 2_000_000) throw new Error('照片缩略图过大')
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (bytes.length < 4 || bytes.length > 2_000_000 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) {
+    throw new Error('照片缩略图无效')
+  }
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const parts: string[] = []
+  let chunk = ''
+  for (let idx = 0; idx < bytes.length; idx += 3) {
+    const last = idx + 1 >= bytes.length, penultimate = idx + 2 >= bytes.length
+    const triplet = (bytes[idx] << 16) | (!last ? bytes[idx + 1] << 8 : 0) | (!penultimate ? bytes[idx + 2] : 0)
+    chunk += alphabet[triplet >>> 18] + alphabet[(triplet >>> 12) & 63] + (last ? '=' : alphabet[(triplet >>> 6) & 63]) + (penultimate ? '=' : alphabet[triplet & 63])
+    if (chunk.length >= 8192) { parts.push(chunk); chunk = '' }
+  }
+  return 'data:image/jpeg;base64,' + parts.join('') + chunk
+}
+
+export type WorkerIntakeIssuePhotoOrigin = { origin: 'gallery' } | {
+  origin: 'camera'; captured_by_user_id: string; camera_launched_at: string; camera_returned_at: string
+}
+
+export async function uploadWorkerIntakeIssuePhoto(token: string, taskId: string, file: { uri: string; name: string; mimeType: string }, fields: {
+  property_id: string; supplement_id: string; media_id: string
+} & WorkerIntakeIssuePhotoOrigin) {
+  const body = new FormData()
+  for (const [key, value] of Object.entries(fields)) body.append(key, value)
+  body.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as any)
+  const result = await workerIntakeRequest(token, `/issues/${encodeURIComponent(taskId)}/photos`, { method: 'POST', body }, 30000)
+  if (typeof result?.reference !== 'string' || !result.reference) throw new Error('未获得照片引用')
+  return result.reference as string
+}
+
+export async function submitWorkerIntakeIssueSupplement(token: string, taskId: string, payload: {
+  property_id: string; supplement_id: string; note?: string; after_photo_urls?: string[]
+}) {
+  const result = await workerIntakeRequest(token, `/issues/${encodeURIComponent(taskId)}/supplements`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }, 30000)
+  if (result?.supplement_id !== payload.supplement_id || result?.task_id !== taskId || result?.status !== 'saved') {
+    throw new Error('暂时无法确认保存结果，请重试同一份补充。')
+  }
+  return result as { supplement_id: string; task_id: string; status: 'saved' }
+}
+
+export async function submitWorkerDeepCleanIntake(token: string, payload: { property_id: string; visit_id: string; items: WorkerDeepCleanIntakeItem[] }) {
+  const result = await workerIntakeRequest(token, '', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }, 30000)
+  const receipts = result?.items
+  if (!Array.isArray(receipts) || receipts.length !== payload.items.length || payload.items.some((item) =>
+    receipts.filter((r: WorkerDeepCleanIntakeReceipt) => r?.item_id === item.item_id && (r.category ?? 'deep_cleaning') === item.category && !!r.record_id && !!r.task_id && (item.related_decision !== 'complete_original' || r.task_id === item.work_task_id) && r.status === 'pending_review').length !== 1)) {
+    throw new Error('提交结果暂不能确认，请重试同一份填报')
+  }
+  return receipts.map((r: WorkerDeepCleanIntakeReceipt) => ({ ...r, category: r.category ?? 'deep_cleaning' })) as WorkerDeepCleanIntakeReceipt[]
+}
+
+type FieldReplenishmentContext = { propertyId: string; sourceTaskId: string; itemName: string }
+export type FieldReplenishmentAccess = {
+  existing_work_task_id: string | null
+  blocked_by_existing: boolean
+  existing_quantity: number | null
+}
+
+export async function getFieldReplenishmentAccess(token: string, fields: FieldReplenishmentContext): Promise<FieldReplenishmentAccess> {
+  const query = new URLSearchParams({
+    property_id: fields.propertyId, source_task_id: fields.sourceTaskId, item_name: fields.itemName.trim(),
+  })
+  const urls = buildUrlCandidates(`mzapp/field-replenishments?${query.toString()}`)
+  if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
+  let lastRes: Response | null = null
+  for (const url of urls) {
+    lastRes = await fetchWithTimeout(url, { method: 'GET', headers: authenticatedHeaders(token, { skipAuthInvalidation: true }) }, 15000)
+    if (lastRes.status !== 404) break
+  }
+  if (!lastRes?.ok) throw await toApiErrorFromResponse(lastRes as Response)
+  const data = await parseJsonOrThrow(lastRes)
+  if (typeof data?.blocked_by_existing !== 'boolean'
+    || !(data.existing_work_task_id === null || typeof data.existing_work_task_id === 'string')
+    || !(data.existing_quantity === null || typeof data.existing_quantity === 'number')) {
+    throw new Error('暂时无法核实补充记录，请保留草稿后重试')
+  }
+  return data
+}
+
+export async function createFieldReplenishment(
+  token: string,
+  fields: FieldReplenishmentContext & { quantity: number; note?: string; operationId: string },
+  file: { uri: string; name: string; mimeType: string },
+): Promise<{ id: string; status: 'replaced' }> {
+  const urls = buildUrlCandidates('mzapp/field-replenishments')
+  if (!urls.length) throw new Error('后端地址未配置（EXPO_PUBLIC_API_BASE_URL）')
+  const form = new FormData()
+  form.append('property_id', fields.propertyId)
+  form.append('source_task_id', fields.sourceTaskId)
+  form.append('item_name', fields.itemName.trim())
+  form.append('quantity', String(fields.quantity))
+  if (fields.note?.trim()) form.append('note', fields.note.trim())
+  form.append('operation_id', fields.operationId)
+  form.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as any)
+  let lastRes: Response | null = null
+  for (const url of urls) {
+    lastRes = await fetchWithTimeout(url, {
+      method: 'POST', headers: authenticatedHeaders(token, { skipAuthInvalidation: true }), body: form,
+    }, 30000)
+    if (lastRes.status !== 404) break
+  }
+  if (!lastRes?.ok) throw await toApiErrorFromResponse(lastRes as Response)
+  const data = await parseJsonOrThrow(lastRes)
+  if (data?.status !== 'replaced' || typeof data.id !== 'string' || !data.id.trim()) {
+    throw new Error('补充记录回执不完整，请保留草稿和提交编号后重试')
+  }
+  return data
 }

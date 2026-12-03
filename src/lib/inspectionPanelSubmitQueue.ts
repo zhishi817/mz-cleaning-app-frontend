@@ -1,5 +1,6 @@
+import { getFieldMaintenanceAccess, recordFieldMaintenanceCompletion as api_recordFieldMaintenanceCompletion } from './fieldMaintenanceCompletion'
 import { createDeepCleaningRecordId, deepCleaningRecordOperationId } from './deepCleaningCompletion'
-import { getDeepCleaningRecoveryContext, listDeepCleaningExecutors, recordDeepCleaningCompletion as api_recordDeepCleaningCompletion } from './api'
+import { checkDeepCleaningRecordCompletionAccess, getDeepCleaningRecoveryContext, listDeepCleaningExecutors, recordDeepCleaningCompletion as api_recordDeepCleaningCompletion } from './api'
 import { getMediaCaptureUserId, assertMediaCaptureSession, guardMediaRequest } from './mediaCaptureIdentity'
 import {  ApiError,createPropertyFeedbackBatch as api_createPropertyFeedbackBatch,completePropertyFeedbackProject as api_completePropertyFeedbackProject,saveInspectionPhotos as api_saveInspectionPhotos,saveRestockProof as api_saveRestockProof,uploadCleaningMedia as api_uploadCleaningMedia, type InspectionPhotoArea  } from './api'
 import { normalizeCleaningObjectKey } from './cleaningMedia'
@@ -57,6 +58,7 @@ export type InspectionPanelBatchSnapshot = {
   owner_user_id?: string | null
   task_id: string
   cleaning_task_id: string
+  deep_completion_source_task_id?: string
   property_id?: string | null
   property_code?: string | null
   submitted_at?: string | null
@@ -226,6 +228,7 @@ function normalizeSnapshot(raw: any): InspectionPanelBatchSnapshot | null {
   return {
     task_id: taskId,
     cleaning_task_id: cleaningTaskId,
+    ...(cleanText(raw.deep_completion_source_task_id) ? { deep_completion_source_task_id: cleanText(raw.deep_completion_source_task_id) } : {}),
     owner_user_id: cleanText(raw.owner_user_id) || null,
     property_id: cleanText(raw.property_id) || null,
     property_code: cleanText(raw.property_code) || null,
@@ -421,6 +424,10 @@ function collectBatchMedia(snapshot: InspectionPanelBatchSnapshot) {
   }
   const feedback = snapshot.feedback
   const photoMeta = feedback?.photo_meta || {}
+  const selfReferences = new Set([
+    ...(feedback?.deepCleaningDrafts || []).filter(draft => draft.submitAsCompleted && draft.completionSelfReport),
+    ...(feedback?.maintenanceDrafts || []).filter(draft => draft.submitAsCompleted && draft.selfReport),
+  ].flatMap(draft => [...draft.media,...draft.completionAfterPhotos]))
   const feedbackMediaSets = [
     ...(feedback?.maintenanceDrafts || []).flatMap((draft) => [...draft.media, ...draft.completionAfterPhotos]),
     ...(feedback?.deepCleaningDrafts || []).flatMap((draft) => [...draft.media, ...draft.completionAfterPhotos]),
@@ -443,7 +450,7 @@ function collectBatchMedia(snapshot: InspectionPanelBatchSnapshot) {
         captured_at: cleanText(meta?.captured_at),
         watermark_text: cleanText(meta?.watermark_text) || null,
       },
-      meta: { purpose: 'feedback' },
+      meta: { purpose: 'feedback', ...(selfReferences.has(uri) ? {field_self_work:true} : {}) },
     })
   }
   return list
@@ -746,12 +753,17 @@ async function processUploadMediaStep(token: string, taskId: string) {
       continue
     }
     if (!localUri) continue
+    const fieldSelfWork = entry.meta?.field_self_work === true
+    const fieldSource = current.snapshot.deep_completion_source_task_id || current.task_id
+    const mediaMeta = {...entry.meta}
+    delete mediaMeta.field_self_work
     const up = await withLocalMediaLock(localUri, () => uploadCleaningMedia(
       token,
       { uri: localUri, name: entry.media.name, mimeType: entry.media.mime_type },
       {
-        ...entry.meta,
-        task_id: cleanText(current.snapshot.cleaning_task_id) || cleanText(current.task_id),
+        ...mediaMeta,
+        ...(fieldSelfWork ? {property_id:cleanText(current.snapshot.property_id)} : {}),
+        task_id: fieldSelfWork ? fieldSource : cleanText(current.snapshot.cleaning_task_id) || cleanText(current.task_id),
         media_id: stableUploadMediaId(current.submit_id, entry.media.id || entry.key),
         captured_at: entry.media.captured_at,
         captured_by_user_id: entry.media.captured_by_user_id || '',
@@ -760,7 +772,7 @@ async function processUploadMediaStep(token: string, taskId: string) {
         property_code: cleanText(current.snapshot.property_code) || undefined,
         note: cleanText(entry.media.note) || undefined,
       },
-      { skipAuthInvalidation: true, skipImageCompression: true },
+      { skipAuthInvalidation: true, skipImageCompression: true, ...(fieldSelfWork ? {fieldSelfWork:true} : {}) },
     ))
     uploadedByKey[entry.key] = {
       remote_key: normalizeCleaningObjectKey(up.key) || undefined,
@@ -840,7 +852,7 @@ async function processFeedbackCreateStep(token: string, taskId: string) {
     return
   }
 
-  const maintenancePayloads = (feedback.maintenanceDrafts || []).filter((draft) => !mapping[draft.client_item_id]).map((draft) => ({
+  const maintenancePayloads = (feedback.maintenanceDrafts || []).filter((draft) => !draft.selfReport && !mapping[draft.client_item_id]).map((draft) => ({
     client_item_id: draft.client_item_id,
     kind: 'maintenance' as const,
     property_id: cleanText(current.snapshot.property_id),
@@ -922,20 +934,33 @@ async function processFeedbackCompleteStep(token: string, taskId: string) {
       if (doneMap[entry.draft.client_item_id]?.completed) continue
       if (entry.kind === 'deep_cleaning') {
         const draft = entry.draft as InspectionPanelDeepCleaningDraft
-        const existingId = cleanText(createdMap[draft.client_item_id]?.feedback_id)
+        const existingId = cleanText(draft.completionExistingId || createdMap[draft.client_item_id]?.feedback_id)
         const recordId = existingId || cleanText(draft.completionRecordId)
         if (!recordId || !cleanText(draft.completionAssigneeId)) throw new Error('请返回深清反馈选择实际执行人并重新保存本页')
         const receipt = await recordDeepCleaningCompletion(token, {
           recordId, operationId: deepCleaningRecordOperationId(cleanText(draft.completionRecordId) || recordId),
-          assigneeId: cleanText(draft.completionAssigneeId), existingRecord: !!existingId,
+          assigneeId: cleanText(draft.completionAssigneeId), existingRecord: !!existingId, ...(draft.completionSelfReport ? {selfReport:true} : {}),
           propertyId: cleanText(current.snapshot.property_id), areas: cleanText(draft.area) ? [cleanText(draft.area)] : [],
           detail: cleanText(draft.detail), beforePhotos: feedbackRemoteUrls(current, draft.media), afterPhotos: feedbackRemoteUrls(current, draft.completionAfterPhotos),
-          note: cleanText(draft.completionNote), sourceTaskId: current.task_id, clientItemId: draft.client_item_id,
+          note: cleanText(draft.completionNote), sourceTaskId: current.snapshot.deep_completion_source_task_id || current.task_id, clientItemId: draft.client_item_id,
           startedAt: draft.completionStartedAt, endedAt: draft.completionEndedAt,
         })
         if (receipt.workflow_status !== 'pending_review') throw new Error('深清完工回执不完整，请保留批次重试')
         doneMap[draft.client_item_id] = { completed: true, feedback_id: receipt.id || recordId }
         await markStep(taskId, 'complete_feedback_projects', { output: doneMap }, 'syncing', null)
+        continue
+      }
+      if (entry.draft.selfReport) {
+        const draft = entry.draft
+        const receipt = await recordFieldMaintenanceCompletion(token,{
+          propertyId:cleanText(current.snapshot.property_id),
+          sourceTaskId:current.snapshot.deep_completion_source_task_id || current.task_id,
+          operationId:stableUploadMediaId(current.submit_id,draft.client_item_id),
+          existingRecordId:draft.existingRecordId, area:cleanText(draft.area), detail:cleanText(draft.detail),
+          beforePhotos:feedbackRemoteUrls(current,draft.media),afterPhotos:feedbackRemoteUrls(current,draft.completionAfterPhotos),note:draft.completionNote,
+        })
+        doneMap[draft.client_item_id] = {completed:true,feedback_id:receipt.id}
+        await markStep(taskId,'complete_feedback_projects',{output:doneMap},'syncing',null)
         continue
       }
       const feedbackId = cleanText(createdMap[entry.draft.client_item_id]?.feedback_id)
@@ -1152,9 +1177,10 @@ export async function supplementDeepCleaningBatchExecutor(params: {
   let alreadySaved = false
   if (knownId) {
     try {
-      const context = await getDeepCleaningRecoveryContext(params.token, knownId, before.task_id)
+      const sourceTaskId = before.snapshot.deep_completion_source_task_id || before.task_id
+      const context = await getDeepCleaningRecoveryContext(params.token, knownId, sourceTaskId)
       assertMediaCaptureSession(params.token, params.actorId)
-      if (context.record_id !== knownId || context.source_task_id !== before.task_id || context.owner_user_id !== params.actorId) throw new Error('深清恢复归属不匹配')
+      if (context.record_id !== knownId || context.source_task_id !== sourceTaskId || context.owner_user_id !== params.actorId) throw new Error('深清恢复归属不匹配')
       if (!context.can_resume) {
         const canonical = new Set(context.completion_photo_urls || [])
         const expected = feedbackRemoteUrls(before, draft.completionAfterPhotos)
@@ -1280,6 +1306,34 @@ export async function processInspectionPanelSubmitQueue(token: string, actorId?:
         }
         const validationError = validateInspectionPanelSnapshot(item.snapshot)
         if (validationError) throw new ApiError(validationError, 0, 'INVALID_INSPECTION_PANEL_SNAPSHOT', false)
+        const hasPendingDeepCompletion = item.steps.complete_feedback_projects.status !== 'succeeded'
+          && (item.snapshot.feedback?.deepCleaningDrafts || []).some((draft) => draft.submitAsCompleted && !deepDone?.[draft.client_item_id]?.completed)
+        // A retry with acknowledged media can still recover its original completion receipt.
+        // For a new transfer, fail before taking any of the batch's upload steps.
+        if (hasPendingDeepCompletion && item.steps.upload_media.status !== 'succeeded') {
+          const selfDrafts = (item.snapshot.feedback?.deepCleaningDrafts || []).filter(draft => draft.submitAsCompleted && draft.completionSelfReport && !deepDone?.[draft.client_item_id]?.completed)
+          const source = item.snapshot.deep_completion_source_task_id || item.task_id
+          if (selfDrafts.length) {
+            for (const draft of selfDrafts) {
+              const mode = await checkDeepCleaningRecordCompletionAccess(token, cleanText(item.snapshot.property_id), source, true,draft.completionExistingId)
+              if (mode !== 'self') throw new Error('完工权限已变化；请保留原草稿并核对账号。')
+            }
+            if (selfDrafts.some(draft => [...draft.media,...draft.completionAfterPhotos].some(ref => isUploadedReference(ref) && !ref.startsWith('cleaning/field-self-work/')))) {
+              throw new Error('旧照片尚未核对本机来源；已保留资料，未重复上传。')
+            }
+          } else await checkDeepCleaningRecordCompletionAccess(token, cleanText(item.snapshot.property_id), source)
+          assertMediaCaptureSession(token, actorId)
+        }
+        if (item.steps.complete_feedback_projects.status !== 'succeeded' && item.steps.upload_media.status !== 'succeeded') {
+          const repairDrafts = (item.snapshot.feedback?.maintenanceDrafts || []).filter(draft => draft.submitAsCompleted && draft.selfReport && !deepDone?.[draft.client_item_id]?.completed)
+          for (const draft of repairDrafts) {
+            if ([...draft.media,...draft.completionAfterPhotos].some(ref => isUploadedReference(ref) && !ref.startsWith('cleaning/field-self-work/'))) {
+              throw new Error('旧维修照片尚未核对本机来源；已保留资料，未重复上传。')
+            }
+            await getFieldMaintenanceAccess(token,cleanText(item.snapshot.property_id),item.snapshot.deep_completion_source_task_id || item.task_id,draft.existingRecordId)
+            assertMediaCaptureSession(token,actorId)
+          }
+        }
         await processIndependentStep(item.task_id, 'upload_media', () => processUploadMediaStep(token, item.task_id))
         await processIndependentStep(item.task_id, 'save_restock_proof', () => processRestockStep(token, item.task_id))
         await processIndependentStep(item.task_id, 'save_inspection_photos', () => processInspectionStep(token, item.task_id))
@@ -1363,3 +1417,5 @@ async function setJson<T>(key: string, value: T) {
 }
 
 const recordDeepCleaningCompletion = guardMediaRequest(api_recordDeepCleaningCompletion)
+
+const recordFieldMaintenanceCompletion = guardMediaRequest(api_recordFieldMaintenanceCompletion)

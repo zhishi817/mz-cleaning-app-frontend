@@ -1,3 +1,4 @@
+import { canKeepTaskListOnFocus } from '../../lib/workTaskDetailPolicy'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, AppState, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import type { KeyboardEvent, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from 'react-native'
@@ -39,6 +40,7 @@ import {
 } from '../../lib/keyUploadQueue'
 import { checkinTimeNoteLabel } from '../../lib/cleaningCheckinDisplay'
 import GuestLuggageCard from '../../components/GuestLuggageCard'
+import WorkerDeepCleanIntakeCard from '../tasks/WorkerDeepCleanIntakeCard'
 import { getNoticesSnapshot, initNoticesStore, prependNotice, subscribeNotices } from '../../lib/noticesStore'
 import { getProfile, PROFILE_DOCUMENT_PRESENT, profileDocumentPresence, setProfile, type Profile } from '../../lib/profileStore'
 import {
@@ -1371,6 +1373,7 @@ export default function TasksScreen(props: Props) {
     const nav: any = props.navigation as any
     const onFocus = async () => {
       if (advanceFollowedBusinessDate()) return
+      if (canKeepTaskListOnFocus(getWorkTasksSnapshot(), currentTaskBucketKeyRef.current, currentTaskProjectionKeyRef.current)) return
       try {
         await refreshTasksData({ silent: true, preserveError: true, mode: 'passive', reason: 'tasks_screen_focus' })
       } catch {}
@@ -1796,6 +1799,15 @@ export default function TasksScreen(props: Props) {
     return reconcileDailyTaskDisplay(list)
   }, [canManagerMode, includeManagerUnassignedOffline, includeManagerUnassignedStayoverCleaning, mode, period, selectedDate, tasksByDate])
 
+  const showOwnWorkCount = status === 'signedIn' && activeRole === 'maintenance_staff' && mode !== 'manager'
+  const ownWorkCount = useMemo(() => {
+    if (!showOwnWorkCount || !user?.id) return 0
+    const uid = String(user.id).trim()
+    return new Set(selectedTasks.filter(task => String(task.assignee_id || '').trim() === uid
+      && (task.source_type === 'property_maintenance' || task.source_type === 'external_maintenance_orders' || task.source_type === 'property_deep_cleaning'
+        || String(task.task_kind || '').trim().toLowerCase() === 'maintenance'))
+      .map(task => task.source_id ? JSON.stringify([task.source_type, task.source_id]) : task.id)).size
+  }, [selectedTasks, showOwnWorkCount, user?.id])
   const dailyGroupStats = useMemo(() => dailyTaskGroupCounts(selectedTasks, {
     includeManagerUnassignedOffline,
     includeManagerUnassignedStayoverCleaning,
@@ -3317,6 +3329,10 @@ function showBanner(title: string, message: string) {
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>{sectionTitle}</Text>
           <View style={styles.sectionRight}>
+            {status === 'signedIn' && !!token && !!user?.id && roleNames.includes('maintenance_staff') && mode !== 'manager' ? (
+              <WorkerDeepCleanIntakeCard key={String(user.id)} token={token} ownerId={String(user.id)}
+                onSubmitted={() => { void refreshTasksData({ silent: true, preserveError: true, mode: 'force', reason: 'worker_intake_submitted' }).catch(() => undefined) }} />
+            ) : null}
             {canManagerMode && mode === 'manager' ? (
               <Pressable
                 testID="quick-create-open"
@@ -3354,11 +3370,17 @@ function showBanner(title: string, message: string) {
                 <Text style={styles.reorderBtnText}>{reorderMode ? '保存顺序' : '排序'}</Text>
               </Pressable>
             ) : null}
-            <Text style={styles.sectionCount}>{`入住＋退房 ${dailyGroupStats.turnover} · 线下 ${dailyGroupStats.offline}`}</Text>
-            <Text style={styles.sectionCount}>
-              {`在办 ${dailyStatusStats.active} · 完成 ${dailyStatusStats.completed}${dailyStatusStats.overdue ? ` · 逾期 ${dailyStatusStats.overdue}` : ''}${dailyStatusStats.changed ? ` · 变更 ${dailyStatusStats.changed}` : ''}`}
-            </Text>
-            {search.trim() ? <Text style={styles.sectionCount}>{`搜索 ${visibleTasks.length} ${t('tasks_tasks_suffix')}`}</Text> : null}
+            {showOwnWorkCount ? (
+              <Text style={styles.sectionCount} testID="tasks-own-work-count">
+                {locale === 'en' ? `My tasks: ${ownWorkCount}` : `我的任务 ${ownWorkCount} 项`}
+              </Text>
+            ) : <>
+              <Text style={styles.sectionCount}>{`入住＋退房 ${dailyGroupStats.turnover} · 线下 ${dailyGroupStats.offline}`}</Text>
+              <Text style={styles.sectionCount}>
+                {`在办 ${dailyStatusStats.active} · 完成 ${dailyStatusStats.completed}${dailyStatusStats.overdue ? ` · 逾期 ${dailyStatusStats.overdue}` : ''}${dailyStatusStats.changed ? ` · 变更 ${dailyStatusStats.changed}` : ''}`}
+              </Text>
+              {search.trim() ? <Text style={styles.sectionCount}>{`搜索 ${visibleTasks.length} ${t('tasks_tasks_suffix')}`}</Text> : null}
+            </>}
           </View>
         </View>
 
@@ -4196,7 +4218,8 @@ function showBanner(title: string, message: string) {
                 managerView: canManagerMode && mode === 'manager',
               })
               const phaseHistoryLines = dailyTaskPhaseHistoryLines(task)
-              const title2 = isOfflineTask
+              const isExternalRepair = task.source_type === 'external_maintenance_orders'
+              const title2 = isExternalRepair ? String(task.title || '').trim() || '外部维修' : isOfflineTask
                 ? [code || '', offlineTitleSuffix].filter(Boolean).join(' ').trim() || offlineTitleRaw || '-'
                 : isPropertyFollowupTask(task) && followupTitle
                   ? [code || '', followupTitle || task.title || '任务'].filter(Boolean).join(' · ').trim()
@@ -4370,7 +4393,11 @@ function showBanner(title: string, message: string) {
                   </View>
 
                   <View style={styles.taskSubRow}>
-                    {isStayoverTask ? (
+                    {isExternalRepair ? (
+                      <View style={kindTagStyles.container}>
+                        <Text style={kindTagStyles.text}>外部维修</Text>
+                      </View>
+                    ) : isStayoverTask ? (
                       <View style={stayoverTagStyles.container}>
                         <Text style={stayoverTagStyles.text}>入住中清洁</Text>
                       </View>
@@ -4436,14 +4463,14 @@ function showBanner(title: string, message: string) {
                         ) : null}
                       </>
                     )}
-                    {guestReadyNotification ? (
+                    {!isExternalRepair && guestReadyNotification ? (
                       <View style={guestReadyNotificationTagStyles.container}>
                         <Text style={guestReadyNotificationTagStyles.text}>
                           {guestReadyNotification.status === 'notified' ? '已通知客人' : '客人未通知'}
                         </Text>
                       </View>
                     ) : null}
-              {guestReadyNotification?.prior_task_notification ? (
+              {!isExternalRepair && guestReadyNotification?.prior_task_notification ? (
                 <View style={taskTagStylePair('info').container} testID={`task-prior-guest-ready-${task.id}`}>
                   <Text style={taskTagStylePair('info').text}>
                     {guestReadyNotification.prior_task_notification.status === 'notified' ? '关联前已通知' : '关联前记录已撤销'}
@@ -4932,6 +4959,17 @@ function showBanner(title: string, message: string) {
                     </View>
                   ) : null}
                   </Pressable>
+                  {token && !reorderMode && !taskCollapsed && taskPropertyId && !task.work_record_read_only
+                    && String(task.assignee_id || '') === String(user?.id || '')
+                    && roleNames.some(role => ['cleaner','cleaning_inspector','cleaner_inspector','maintenance_staff'].includes(role))
+                    && !roleNames.includes('customer_service')
+                    && ((task.source_type === 'property_maintenance' && task.maintenance_workflow?.available_actions?.includes('executor_complete'))
+                      || (task.source_type === 'property_deep_cleaning' && task.deep_cleaning_workflow?.available_actions?.includes('complete'))) ? (
+                    <Pressable accessibilityRole="button" style={styles.reorderBtn} onPress={() => {
+                      const id = String(task.id)
+                      props.navigation.navigate('FeedbackForm',{taskId:id,sourceTaskId:id.startsWith('work_task:') ? id : `work_task:${id}`})
+                    }}><Text style={styles.reorderBtnText}>登记其他现场工作</Text></Pressable>
+                  ) : null}
                 </React.Fragment>
               )
             })}

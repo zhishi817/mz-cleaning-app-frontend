@@ -1,3 +1,4 @@
+import { exactFollowupRouteId } from '../../lib/workTaskDetailPolicy'
 import { deepCleaningBeforeDraftKey } from '../../lib/deepCleaningCompletion'
 import { buildMediaWatermark, mediaOperatorName } from '../../lib/mediaWatermark'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -10,7 +11,7 @@ import { ResizeMode, Video } from 'expo-av'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { API_BASE_URL } from '../../config/env'
 import { useAuth } from '../../lib/auth'
-import { useAppRestartBlocker } from '../../lib/appRestartSafety'
+import { useAppRestartBlocker, useAppRestartScreenFocus } from '../../lib/appRestartSafety'
 import { cleaningTaskTitleSuffix, effectiveInspectionMode, inspectionModeLabel, inspectionScopeLabel, isCheckinSiteExecutionTask, isKeyHandoverExecutionTask, isPasswordOnlyInspectionTask, isSelfCompleteMode, isStayoverTaskType, taskPersonnelPresentation } from '../../lib/cleaningInspection'
 import { useI18n } from '../../lib/i18n'
 import {
@@ -27,7 +28,7 @@ import { hairline, isCompactWidth, moderateScale } from '../../lib/scale'
 import { layoutTokens } from '../../lib/theme'
 import { canViewReadOnlyWorkRecordLockCodes, findWorkTaskItemByAnyId, getWorkTasksSnapshot, patchWorkTaskItem, patchWorkTaskItems, reconcileActiveWorkTasksAfterLocalPatch, requestWorkTasksRefresh, type WorkTaskItem, type WorkTasksView, subscribeWorkTasks } from '../../lib/workTasksStore'
 import type { TasksStackParamList } from '../../navigation/RootNavigator'
-import { appendWorkTaskCompletionPhotos, changeGuestReadyNotification, deleteKeyPhoto, getWorkTaskFormPhotos, listCleaningAppPropertyCodes, listUsers, markGuestCheckedOutByOrder, markGuestCheckedOutByTasks, markWorkTask, submitDeepCleaningCompletion, submitMaintenanceExecutorAction, updateCleaningOfflineTask, updateWorkTaskPhotos, uploadMzappMedia } from '../../lib/api'
+import { consumeFollowupNavigationReceipt, getFollowupWorkTask, appendWorkTaskCompletionPhotos, changeGuestReadyNotification, deleteKeyPhoto, getWorkTaskFormPhotos, listCleaningAppPropertyCodes, listUsers, markGuestCheckedOutByOrder, markGuestCheckedOutByTasks, markWorkTask, submitDeepCleaningCompletion, submitMaintenanceExecutorAction, updateCleaningOfflineTask, updateWorkTaskPhotos, uploadMzappMedia } from '../../lib/api'
 import GuestLuggageCard from '../../components/GuestLuggageCard'
 import { normalizeHttpUrl } from '../../lib/urls'
 import { isPropertyFollowupTask, propertyFollowupTaskDetail, propertyFollowupTaskTitle } from '../../lib/propertyFollowupTaskDisplay'
@@ -48,6 +49,11 @@ import { getInspectionModeTone, getInspectionScopeTone, getKeyHandoverPendingNot
 import CleaningMediaImage from '../../components/CleaningMediaImage'
 import CleaningMediaPreview from '../../components/CleaningMediaPreview'
 import AppButton from '../../components/ui/AppButton'
+import WorkerCorrectionCard, { type InlineWorkerCorrection } from './WorkerCorrectionCard'
+import RepairBeforeGallery from './RepairBeforeGallery'
+import RepairPhotoSourceButtons from './RepairPhotoSourceButtons'
+import WorkerVisitContextCard, { RepairDetailSection } from './WorkerVisitContextCard'
+import FieldReplenishmentCard from './FieldReplenishmentCard'
 import AppIconButton from '../../components/ui/AppIconButton'
 import { actionDisabledReasonText, availableActionsForTask, guestReadyMutationTarget, guestReadyNotificationForActiveRole, guestReadyOperationId, guestReadyOutsideKeyForActiveRole, mergeGuestReadyNotificationActions, navigationForWorkTaskAction, workTaskMatchesGuestReadyTarget } from '../../lib/workTaskActions'
 import type { WorkTaskAvailableAction } from '../../lib/api'
@@ -252,11 +258,19 @@ function checkoutTaskIdsFromTask(task: WorkTaskItem | null, action?: WorkTaskAva
   return executionTaskIdsForRole(task, 'cleaning')
 }
 
+function RepairCorrectionEditButton({ onPress }: { onPress: () => void }) {
+  return <AppIconButton testID="worker-correction-open" accessibilityLabel="编辑" accessibilityHint="编辑当前维修任务的提交内容"
+    onPress={onPress} style={styles.repairOverviewEditFrame} visualStyle={styles.repairOverviewEditVisual}>
+    <Text numberOfLines={1} style={styles.repairOverviewEditLabel}>编辑</Text>
+  </AppIconButton>
+}
+
 export default function TaskDetailScreen(props: Props) {
   const { t } = useI18n()
   const { user, token } = useAuth()
-  const { width, height } = useWindowDimensions()
+  const { width, height, fontScale } = useWindowDimensions()
   const roleNames = useMemo(() => roleNamesOf(user), [user])
+  const workerDetailFocused = useAppRestartScreenFocus(props.navigation)
   const activeRole = String((user as any)?.role || '').trim().toLowerCase()
   const canManagerView = useMemo(
     () => roleNames.some(isManagerRole) || hasPermission(user, 'cleaning.schedule.manage'),
@@ -326,7 +340,18 @@ export default function TaskDetailScreen(props: Props) {
   }, [])
 
   const items = getWorkTasksSnapshot().items
-  const task = useMemo<WorkTaskItem | null>(() => findWorkTaskItemByAnyId(id), [id, items])
+  const cachedTask = useMemo<WorkTaskItem | null>(() => findWorkTaskItemByAnyId(id), [id, items])
+  const detailAuthority = JSON.stringify([user?.id, canManagerView, activeRole, [...roleNames].sort()])
+  const [exactDetail, setExactDetail] = useState<{ id: string; token: string; authority: string; task: WorkTaskItem | null; baseline: WorkTaskItem | null } | null>(null)
+  const visibleDetail = exactDetail && exactDetail.id === id && exactDetail.token === token && exactDetail.authority === detailAuthority ? exactDetail : null
+  const task = visibleDetail && (cachedTask === visibleDetail.baseline || !visibleDetail.task)
+    ? visibleDetail.task : cachedTask
+  function patchDetailAndList(taskId: string, patch: Partial<WorkTaskItem>) {
+    setExactDetail((current) => current && current.id === id && current.token === token && current.authority === detailAuthority && current.task?.id === taskId
+      ? { ...current, task: { ...current.task, ...patch } }
+      : current)
+    return patchWorkTaskItem(taskId, patch)
+  }
   const mediaAccessWorkTaskId = String(task?.media_access_work_task_id || task?.id || '').trim() || null
   const maintenancePhotoDraftTaskId = task && usesCompletionPhotoDraft(task.source_type) ? String(task.id || '').trim() : ''
   const maintenancePhotoDraftOwnerId = isDeepCleaningSource(task?.source_type) ? String(user?.id || '').trim() : String((user as any)?.id || (user as any)?.user_id || (user as any)?.username || '').trim()
@@ -659,28 +684,45 @@ export default function TaskDetailScreen(props: Props) {
     setShowUnfinished(false)
   }, [task?.id, taskPhotoUrlsKey, isDeepCleaningSource(task?.source_type) ? taskCompletionPhotoUrlsKey : null])
 
+  const exactRouteId = exactFollowupRouteId(id, cachedTask)
   useEffect(() => {
-    if (!hasInit) return
-    if (!token || !user?.id) return
-    const cachedTaskId = String(task?.id || '').trim()
-    const isCachedInternalMaintenanceTask = String(task?.source_type || '').trim() === 'property_maintenance' || isDeepCleaningSource(task?.source_type)
-    if (cachedTaskId && !isCachedInternalMaintenanceTask) return
+    if (!hasInit || !token || !user?.id) return
+    if (!exactRouteId && findWorkTaskItemByAnyId(id)) return
     let cancelled = false
-    const view: WorkTasksView = canManagerView ? 'all' : 'mine'
-    const refreshKey = `${id}:${String(user.id)}:${view}`
+    const workerDate = roleNames.includes('maintenance_staff') && /^\d{4}-\d{2}-\d{2}$/.test(props.route.params?.workerRelatedDate || '')
+      ? props.route.params.workerRelatedDate : undefined
+    const view: WorkTasksView = workerDate || !canManagerView ? 'mine' : 'all'
+    const refreshKey = `${id}:${String(user.id)}:${view}:${workerDate || ''}`
     if (detailRefreshKeyRef.current === refreshKey) return
     detailRefreshKeyRef.current = refreshKey
-    const { date_from, date_to } = buildDetailFallbackRange()
     setResolvingRemote(true)
-    requestWorkTasksRefresh({ token, userId: String(user.id), date_from, date_to, view, mode: 'force', reason: 'task_detail_fallback' })
-      .catch(() => null)
-      .finally(() => {
-        if (!cancelled) setResolvingRemote(false)
-      })
+    const legacyLookup = () => {
+      const { date_from, date_to } = workerDate ? { date_from: workerDate, date_to: workerDate } : buildDetailFallbackRange()
+      return requestWorkTasksRefresh({ token, userId: String(user.id), date_from, date_to, view, mode: 'force', reason: 'task_detail_fallback' })
+    }
+    const lookup = async () => {
+      if (!exactRouteId) return legacyLookup()
+      const baseline = findWorkTaskItemByAnyId(id)
+      try {
+        const result = consumeFollowupNavigationReceipt(token, exactRouteId, view) || await getFollowupWorkTask(token, exactRouteId, view)
+        if (cancelled) return
+        const date = String(result?.work_record_date || result?.scheduled_date || '').slice(0, 10)
+        setExactDetail({ id, token, authority: detailAuthority, task: result ? { ...result, date } : null, baseline })
+      } catch (error: any) {
+        if (!cancelled && error?.code === 'WORK_TASK_DETAIL_UNSUPPORTED') return legacyLookup()
+        if (!cancelled && [401, 403].includes(Number(error?.status))) {
+          setExactDetail({ id, token, authority: detailAuthority, task: null, baseline })
+        }
+      }
+    }
+    void lookup().catch(() => null).finally(() => {
+      if (!cancelled) setResolvingRemote(false)
+    })
     return () => {
       cancelled = true
+      if (detailRefreshKeyRef.current === refreshKey) detailRefreshKeyRef.current = null
     }
-  }, [canManagerView, hasInit, id, task?.id, task?.source_type, token, user?.id])
+  }, [canManagerView, detailAuthority, hasInit, id, exactRouteId, props.route.params?.workerRelatedDate, roleNames, token, user?.id])
 
   useEffect(() => {
     void reloadKeyQueueItem()
@@ -1167,7 +1209,7 @@ export default function TaskDetailScreen(props: Props) {
       setPendingCompletionPhotoReferences([])
       void clearPendingWorkTaskCompletionPhotoReferences(completionPhotoPendingTaskId, completionPhotoPendingOwnerId).catch(() => undefined)
       // The server receipt is the business-save confirmation. A local list-cache failure must not turn that success into a false error.
-      await patchWorkTaskItem(String(task.id), { completion_photo_urls: saved } as any).catch(() => undefined)
+      await patchDetailAndList(String(task.id), { completion_photo_urls: saved } as any).catch(() => undefined)
       Alert.alert(t('common_ok'), persisted.length > 1 ? `已保存 ${persisted.length} 张补充完成照片` : '补充完成照片已保存')
       return true
     } catch (error: any) {
@@ -1280,7 +1322,7 @@ export default function TaskDetailScreen(props: Props) {
     const result = await updateWorkTaskPhotos(token, String(task.id), { photo_urls: normalized })
     const saved = normalizePhotoUrls(result.photo_urls)
     setTaskPhotoUrls(saved)
-    await patchWorkTaskItem(String(task.id), { photo_urls: saved } as any)
+    await patchDetailAndList(String(task.id), { photo_urls: saved } as any)
   }
 
   async function onAppendTaskPhotos(source: 'camera' | 'library') {
@@ -1364,7 +1406,7 @@ export default function TaskDetailScreen(props: Props) {
     if (!status) return
     const currentWorkflow = (task as any).maintenance_workflow
     const domain = maintenanceDomainForSourceType(task.source_type)
-    await patchWorkTaskItem(String(task.id), {
+    await patchDetailAndList(String(task.id), {
       status,
       maintenance_workflow: {
         ...(currentWorkflow && typeof currentWorkflow === 'object' ? currentWorkflow : {}),
@@ -1445,7 +1487,7 @@ export default function TaskDetailScreen(props: Props) {
         const status = String(receipt.workflow_status || receipt.status || '').trim()
         if (status !== 'pending_review') throw new Error('提交回执状态不完整，请刷新确认，勿重复上传照片')
         assertCompletionSession()
-        await patchWorkTaskItem(String(task.id), {
+        await patchDetailAndList(String(task.id), {
           status: receipt.status,
           source_workflow_status: status,
           ...(Array.isArray(receipt.photo_urls) ? { photo_urls: normalizePhotoUrls(receipt.photo_urls) } : {}),
@@ -1505,7 +1547,7 @@ export default function TaskDetailScreen(props: Props) {
         note,
       })
       assertCompletionSession()
-      await patchWorkTaskItem(String(task.id), {
+      await patchDetailAndList(String(task.id), {
         status: 'done',
         completion_photo_urls: effectiveMarkPhotoUrls,
         completion_note: note,
@@ -1603,7 +1645,7 @@ export default function TaskDetailScreen(props: Props) {
         note,
       })
       assertCompletionSession()
-      await patchWorkTaskItem(String(task.id), { status: 'todo', completion_photo_urls: effectiveMarkPhotoUrls, completion_note: note, completion_reason: r } as any)
+      await patchDetailAndList(String(task.id), { status: 'todo', completion_photo_urls: effectiveMarkPhotoUrls, completion_note: note, completion_reason: r } as any)
       assertCompletionSession()
       Alert.alert(t('common_ok'), '已挪到下次')
       props.navigation.goBack()
@@ -1639,7 +1681,7 @@ export default function TaskDetailScreen(props: Props) {
     try {
       setCheckedOutPending(true)
       const taskIds = checkoutTaskIdsFromTask(task, action)
-      await patchWorkTaskItem(String(task.id), { checked_out_at: nextCheckedOutAt } as any)
+      await patchDetailAndList(String(task.id), { checked_out_at: nextCheckedOutAt } as any)
       if (taskIds.length) {
         await markGuestCheckedOutByTasks(token, { task_ids: taskIds, action: currentCheckedOutAt ? 'unset' : 'set' })
       } else {
@@ -1650,7 +1692,7 @@ export default function TaskDetailScreen(props: Props) {
       Alert.alert(t('common_ok'), currentCheckedOutAt ? '已取消退房' : '已标记已退房')
       props.navigation.goBack()
     } catch (e: any) {
-      await patchWorkTaskItem(String(task.id), { checked_out_at: currentCheckedOutAt || null } as any)
+      await patchDetailAndList(String(task.id), { checked_out_at: currentCheckedOutAt || null } as any)
       Alert.alert(t('common_error'), String(e?.message || '提交失败'))
     } finally {
       setCheckedOutPending(false)
@@ -1839,12 +1881,37 @@ export default function TaskDetailScreen(props: Props) {
   const deepCleaningCanComplete = !workRecordReadOnly && deepCleaningWorkflow?.available_actions?.includes('complete') === true
   const deepCleaningPendingReview = isDeepCleaningTask && String(deepCleaningWorkflow?.status || task.status) === 'pending_review'
   const usesPhotoDraft = usesCompletionPhotoDraft(task.source_type)
+  const workerRecordState = String(task.work_record_state || '')
+  const workerUserId = roleNames.includes('maintenance_staff') ? String(user?.id || '') : ''
+  const isCurrentAssignedWorker = !!workerUserId && String(task.assignee_id || '') === workerUserId
+  const canRequestAssignedWorkerContext = isCurrentAssignedWorker
+    && !['reassigned', 'completed', 'cancelled'].includes(workerRecordState)
+  // A rejected submission may retain its worker only on the historical evidence
+  // projection. The dedicated GET, not this request hint, confers eligibility.
+  const canRequestWorkerCorrection = !!workerUserId && (
+    canRequestAssignedWorkerContext
+    || (workerRecordState === 'reassigned' && String(task.completed_by_user_id || '') === workerUserId)
+  )
   const isInternalMaintenanceTask = maintenanceDomain === 'internal'
   const maintenanceWorkflow = task.maintenance_workflow || null
   const maintenanceActions = new Set(Array.isArray(maintenanceWorkflow?.available_actions) ? maintenanceWorkflow.available_actions : [])
   const maintenanceCanComplete = maintenanceActions.has('executor_complete')
   const maintenanceCanUnfinished = maintenanceActions.has('executor_unfinished')
-  const maintenanceCanAct = maintenanceCanComplete || maintenanceCanUnfinished
+  const maintenanceState = String(maintenanceWorkflow?.status || task.status || '').trim()
+  const maintenancePendingReview = isMaintenanceTask && maintenanceState === 'pending_review'
+  const maintenanceTerminal = ['approved', 'closed', 'completed', 'done', 'cancelled', 'canceled'].includes(maintenanceState)
+  const maintenanceCanAct = !maintenancePendingReview && !maintenanceTerminal && (maintenanceCanComplete || maintenanceCanUnfinished)
+  const fieldWorkActorId = String(user?.id || '').trim()
+  const fieldWorkPropertyId = String(task.property_id || '').trim()
+  const fieldWorkTaskId = String(task.id || '').trim()
+  const fieldWorkScope = fieldWorkTaskId.startsWith('work_task:') ? fieldWorkTaskId : `work_task:${fieldWorkTaskId}`
+  const onsiteRoles = roleNames.map(role => role.trim().toLowerCase())
+  const canLogOwnFieldWork = Boolean(token && fieldWorkActorId && fieldWorkPropertyId && fieldWorkTaskId
+    && !workRecordReadOnly && String(task.assignee_id || '').trim() === fieldWorkActorId
+    && onsiteRoles.some(role => ['cleaner', 'cleaning_inspector', 'cleaner_inspector', 'maintenance_staff'].includes(role))
+    && !onsiteRoles.includes('customer_service')
+    && (isInternalMaintenanceTask ? maintenanceCanComplete : isDeepCleaningTask && deepCleaningCanComplete))
+
   const isAlreadyDone = (() => {
     const s = String(task.status || '').trim().toLowerCase()
     return s === 'done' || s === 'completed' || s === 'ready'
@@ -1868,14 +1935,10 @@ export default function TaskDetailScreen(props: Props) {
   const completionPhotoAppendAction = taskActions.find((action) => action.id === 'append_completion_photo') || null
   const canAppendCompletionPhotos = !workRecordReadOnly && !isMaintenanceTask && !isDeepCleaningTask && isAlreadyDone && completionPhotoAppendAction?.enabled === true
   const canEditTaskHandling = !workRecordReadOnly && (isDeepCleaningTask ? deepCleaningCanComplete : ((!isMaintenanceTask && !isAlreadyDone) || maintenanceCanAct))
-  const maintenancePendingReview = isMaintenanceTask && String(maintenanceWorkflow?.status || '').trim() === 'pending_review'
-  // The server receipt removes executor actions after submission. Keep the two
-  // maintenance actions visible in pending review as disabled status controls;
-  // do not infer a new action or locally close the workflow.
-  const showTaskHandlingControls = !workRecordReadOnly && (canEditTaskHandling || maintenancePendingReview)
-  const maintenanceBeforePhotoUrls = isDeepCleaningTask
+  const showTaskHandlingControls = !workRecordReadOnly && canEditTaskHandling
+  const maintenanceBeforePhotoUrls = isDeepCleaningTask || maintenanceDomain === 'external'
     ? normalizePhotoUrls(task.photo_urls)
-    : isInternalMaintenanceTask ? normalizePhotoUrls((task as any).maintenance_before_photo_urls) : []
+    : isInternalMaintenanceTask ? normalizePhotoUrls(task.maintenance_before_photo_urls) : []
   const canonicalCompletionPhotoDrafts: MaintenanceCompletionPhotoDraft[] = normalizePhotoUrls(task.completion_photo_urls).map((reference, index) => ({
     media_id: `saved-maintenance-photo-${index}`,
     local_uri: null,
@@ -2123,10 +2186,62 @@ export default function TaskDetailScreen(props: Props) {
     if (t1 === title2) return null
     return t1
   })()
-  return (
+  const taskAddressRow = task.property?.address ? (
+          <Pressable
+            onPress={async () => {
+              try {
+                await Clipboard.setStringAsync(String(task.property?.address || ''))
+                Alert.alert(t('common_ok'), '地址已复制')
+              } catch {
+                Alert.alert(t('common_error'), '复制失败')
+              }
+            }}
+            style={({ pressed }) => [styles.row, pressed ? styles.pressed : null]}
+          >
+            <Ionicons name="location-outline" size={moderateScale(14)} color="#9CA3AF" />
+            <Text style={styles.rowText}>{task.property.address}</Text>
+            <Ionicons name="copy-outline" size={moderateScale(14)} color="#9CA3AF" />
+          </Pressable>
+        ) : null
+  const taskDateRow = (onEdit?: () => void) => (
+    <View testID={isInternalMaintenanceTask ? "repair-detail-date" : undefined}
+      style={[styles.row, onEdit ? styles.repairOverviewDateRow : null]}>
+      <Ionicons name="calendar-outline" size={moderateScale(14)} color="#9CA3AF" />
+      <Text testID={isInternalMaintenanceTask ? "repair-detail-date-text" : undefined} style={styles.rowText}>{task.scheduled_date || task.date}</Text>
+      {onEdit ? <RepairCorrectionEditButton onPress={onEdit} /> : null}
+    </View>
+  )
+  function repairSection(title: string, testID: string, children: React.ReactNode, count?: number, forceOpen?: boolean) {
+    return isMaintenanceTask ? <RepairDetailSection key={`${task?.id}:${testID}`} title={title} testID={testID} count={count} forceOpen={forceOpen}>{children}</RepairDetailSection> : children
+  }
+  const beforePhotoThumbnails = (deep: boolean) => (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.markPhotoList}>
+      {maintenanceBeforePhotoUrls.map((url, index) => (
+        <View key={`${url}:${index}`} style={styles.markPhotoCard}>
+          <Pressable
+            testID={`${deep ? 'deep-cleaning' : 'maintenance'}-before-photo-${index}`}
+            onPress={() => openPreview(String(url), mediaAccessWorkTaskId)}
+            style={({ pressed }) => [styles.markPhotoThumbWrap, pressed ? styles.pressed : null]}
+          >
+            <CleaningMediaImage token={token} remoteReference={String(url)} accessWorkTaskId={mediaAccessWorkTaskId} style={styles.markPhotoThumb} resizeMode={deep ? "contain" : "cover"} />
+          </Pressable>
+        </View>
+      ))}
+    </ScrollView>
+  )
+  const repairPhotoHeading = (title: string, count: number) => <Text style={styles.repairPhotoHeading}>{title}（{count}）</Text>
+  const stackRepairActions = width < 320 || fontScale >= 1.65
+  function renderDetail(task: WorkTaskItem, correction?: InlineWorkerCorrection) {
+    return (
     <>
-    <ScrollView style={styles.page} contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, moderateScale(20)) + moderateScale(12) }]} showsVerticalScrollIndicator={false}>
-      {!isDeepCleaningTask && <GuestLuggageCard
+    <ScrollView style={styles.page}
+      contentContainerStyle={[styles.content, { paddingBottom: correction?.editing
+        ? Math.max(insets.bottom, 0) + moderateScale(28) : Math.max(insets.bottom, moderateScale(20)) + moderateScale(12) }]}
+      keyboardShouldPersistTaps={correction?.editing ? 'handled' : undefined}
+      keyboardDismissMode={correction?.editing ? 'on-drag' : undefined}
+      automaticallyAdjustKeyboardInsets={correction?.editing && Platform.OS === 'ios'}
+      showsVerticalScrollIndicator={false}>
+      {!isDeepCleaningTask && !isMaintenanceTask && <GuestLuggageCard
         notice={guestLuggage}
         token={token}
         accessWorkTaskId={workRecordReadOnly ? task?.id || null : null}
@@ -2139,9 +2254,11 @@ export default function TaskDetailScreen(props: Props) {
       <View style={styles.card}>
         <View style={[styles.titleMetaRow, isCompactLayout ? styles.titleRowCompact : null]}>
           <View style={styles.titleMainColumn}>
-            <Text style={styles.title}>{title2}</Text>
+            <Text style={styles.title}>{maintenanceDomain === 'external' ? (String(task.title || '').trim() || '外部维修') : title2}</Text>
             <View style={styles.tagsRow}>
-              {isStayoverTask ? (
+              {maintenanceDomain === 'external' ? (
+                <View style={kindTagStyles.container}><Text style={kindTagStyles.text}>外部维修</Text></View>
+              ) : isStayoverTask ? (
                 <View style={stayoverTagStyles.container}>
                   <Text style={stayoverTagStyles.text}>入住中清洁</Text>
                 </View>
@@ -2197,7 +2314,7 @@ export default function TaskDetailScreen(props: Props) {
                   ) : null}
                 </>
               )}
-              {guestReadyNotification ? (
+              {maintenanceDomain !== 'external' && guestReadyNotification ? (
                 <View style={guestReadyNotificationTagStyles.container}>
                   <Text style={guestReadyNotificationTagStyles.text}>
                     {guestReadyNotification.status === 'notified' ? '已通知客人' : '客人未通知'}
@@ -2224,7 +2341,27 @@ export default function TaskDetailScreen(props: Props) {
           </View>
         </View>
 
-        {workRecordDescription ? (
+        {isInternalMaintenanceTask ? <View testID="repair-detail-overview" style={styles.repairVisitSummary}>
+          {taskAddressRow}
+          {taskDateRow(workerDetailFocused ? correction?.openEdit : undefined)}
+        </View> : null}
+        {isMaintenanceTask && token && canRequestAssignedWorkerContext
+          ? <WorkerVisitContextCard key={task.id} token={token} taskId={mediaAccessWorkTaskId || task.id} focused={workerDetailFocused}
+              layout={maintenanceDomain || undefined} omitInternalAddress={isInternalMaintenanceTask && !!task.property?.address} /> : null}
+
+      {isDeepCleaningTask && deepCleaningPendingReview && token && user?.id && canRequestWorkerCorrection
+        ? <WorkerCorrectionCard key={JSON.stringify([task.id, user.id])} token={token} taskId={mediaAccessWorkTaskId || task.id} userId={String(user.id)} accessWorkTaskId={mediaAccessWorkTaskId} deepCleaning={isDeepCleaningTask} onSaved={(record) => {
+          patchWorkTaskItem(task.id, {
+            summary: record.description,
+            completion_note: record.note,
+            ...(isDeepCleaningTask ? { photo_urls: record.before_photo_urls } : { maintenance_before_photo_urls: record.before_photo_urls }),
+            completion_photo_urls: record.after_photo_urls,
+          })
+          setMarkNote(record.note)
+        }} />
+        : null}
+
+        {!isMaintenanceTask && workRecordDescription ? (
           <View style={styles.detailPanel}>
             <Text style={styles.sectionTitle}>工作记录</Text>
             <Text style={styles.summary}>{workRecordDescription}</Text>
@@ -2252,7 +2389,7 @@ export default function TaskDetailScreen(props: Props) {
           </View>
         ) : null}
 
-        {personnel.mode === 'execution' ? (
+        {personnel.mode === 'execution' && maintenanceDomain !== 'external' ? (
           <View style={styles.row}>
             <Ionicons name="person-outline" size={moderateScale(14)} color="#9CA3AF" />
             <Text style={styles.rowText}>执行人员：{personnel.executorName || '-'}</Text>
@@ -2271,23 +2408,7 @@ export default function TaskDetailScreen(props: Props) {
           </View>
         ) : null}
 
-        {task.property?.address ? (
-          <Pressable
-            onPress={async () => {
-              try {
-                await Clipboard.setStringAsync(String(task.property?.address || ''))
-                Alert.alert(t('common_ok'), '地址已复制')
-              } catch {
-                Alert.alert(t('common_error'), '复制失败')
-              }
-            }}
-            style={({ pressed }) => [styles.row, pressed ? styles.pressed : null]}
-          >
-            <Ionicons name="location-outline" size={moderateScale(14)} color="#9CA3AF" />
-            <Text style={styles.rowText}>{task.property.address}</Text>
-            <Ionicons name="copy-outline" size={moderateScale(14)} color="#9CA3AF" />
-          </Pressable>
-        ) : null}
+        {!isMaintenanceTask ? taskAddressRow : null}
 
         {isCleaningOrInspection ? (
           <>
@@ -2310,10 +2431,7 @@ export default function TaskDetailScreen(props: Props) {
           </>
         ) : null}
 
-        <View style={styles.row}>
-          <Ionicons name="calendar-outline" size={moderateScale(14)} color="#9CA3AF" />
-          <Text style={styles.rowText}>{task.scheduled_date || task.date}</Text>
-        </View>
+        {!isMaintenanceTask ? taskDateRow() : null}
 
         {guestReadyNotification ? (
           <View style={styles.row}>
@@ -2346,7 +2464,7 @@ export default function TaskDetailScreen(props: Props) {
           </View>
         ) : null}
 
-        {checkoutTime ? (
+        {maintenanceDomain !== 'external' && checkoutTime ? (
           <View style={styles.row}>
             <Ionicons name="time-outline" size={moderateScale(14)} color="#9CA3AF" />
             <Text style={styles.rowText}>{`退房时间：${checkoutTime}${checkinTime ? `  入住时间：${checkinTime}` : ''}`}</Text>
@@ -2402,14 +2520,14 @@ export default function TaskDetailScreen(props: Props) {
           </View>
         ) : null}
 
-        {!checkoutTime && checkinTime ? (
+        {maintenanceDomain !== 'external' && !checkoutTime && checkinTime ? (
           <View style={styles.row}>
             <Ionicons name="time-outline" size={moderateScale(14)} color="#9CA3AF" />
             <Text style={styles.rowText}>{`入住时间：${checkinTime}`}</Text>
           </View>
         ) : null}
 
-        {!isDeepCleaningTask && (guideUrl ? (
+        {!isDeepCleaningTask && (!isMaintenanceTask || (isInternalMaintenanceTask && !canRequestAssignedWorkerContext)) && (guideUrl ? (
           <Pressable
             onPress={async () => {
               try {
@@ -2558,17 +2676,35 @@ export default function TaskDetailScreen(props: Props) {
             </View>
           ) : null
         ) : (
-          <View style={styles.markWrap}>
-            {offlineDetail || detailText ? (
+          <View style={[styles.markWrap, isMaintenanceTask ? styles.repairDetailWrap : null]}>
+            {isMaintenanceTask ? repairSection('维修内容', 'repair-detail-issue', <>
+              {correction?.entry}
+              {correction?.editing ? correction.description : (
+                <Text style={styles.summary}>{(isInternalMaintenanceTask ? detailText : workRecordDescription || detailText) || '尚无维修说明'}</Text>
+              )}
+              {isInternalMaintenanceTask && workRecordDescription ? <Text style={styles.mutedSmall}>{workRecordDescription}</Text> : null}
+              {task.work_record_state === 'rescheduled' && task.rescheduled_to_date ? <Text style={styles.summary}>{`延期至 ${String(task.rescheduled_to_date).slice(0, 10)}`}</Text> : null}
+              {task.completion_reason ? <Text style={styles.summary}>{`原因：${task.completion_reason}`}</Text> : null}
+              {correction?.editing ? correction.before : <View testID="repair-detail-before" style={styles.repairPhotoGroup}>
+                {repairPhotoHeading('维修前照片', maintenanceBeforePhotoUrls.length)}
+                {maintenanceBeforePhotoUrls.length ? beforePhotoThumbnails(false) : <Text style={styles.mutedSmall}>暂无维修前照片</Text>}
+                {token && workerDetailFocused && canRequestAssignedWorkerContext && !workRecordReadOnly
+                  && ['assigned', 'in_progress', 'repairing', 'started'].includes(maintenanceState) ? (
+                  <RepairBeforeGallery key={JSON.stringify([task.id, workerUserId])} token={token} userId={workerUserId}
+                    taskId={mediaAccessWorkTaskId || task.id} onSaved={(photos) => patchWorkTaskItem(task.id,
+                      isInternalMaintenanceTask ? { maintenance_before_photo_urls: photos } : { photo_urls: photos })} />
+                ) : null}
+              </View>}
+            </>, undefined, correction?.editing) : (offlineDetail || detailText ? (
               <View style={styles.detailPanel}>
                 <Text style={styles.sectionTitle}>任务内容</Text>
                 <Text style={styles.summary}>{offlineDetail || detailText}</Text>
               </View>
-            ) : null}
-            {isDeepCleaningTask || maintenanceBeforePhotoUrls.length ? (
+            ) : null)}
+            {isDeepCleaningTask ? (
               <View style={styles.taskPhotosPanel}>
-                <Text style={styles.sectionTitle}>{isDeepCleaningTask ? '清洁前照片' : '维修前照片'}</Text>
-                {isDeepCleaningTask && deepCleaningCanComplete ? <>
+                <Text style={styles.sectionTitle}>清洁前照片</Text>
+                {deepCleaningCanComplete ? <>
                   <Text style={styles.mutedSmall}>新增前图将在提交待审核时与后图一起保存；已有前图只读。</Text>
                   {!beforeDraftReady ? <Text style={styles.mutedSmall}>{beforeDraftLoadError ? '前图草稿读取失败，请重新打开任务重试；原资料未删除。' : '正在读取前图草稿…'}</Text> : null}
                   <View style={styles.compactActionRow}>
@@ -2590,19 +2726,7 @@ export default function TaskDetailScreen(props: Props) {
                   </ScrollView>
                 </> : null}
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.markPhotoList}>
-                  {maintenanceBeforePhotoUrls.map((url, index) => (
-                    <View key={`${url}:${index}`} style={styles.markPhotoCard}>
-                      <Pressable
-                        testID={`${isDeepCleaningTask ? 'deep-cleaning' : 'maintenance'}-before-photo-${index}`}
-                        onPress={() => openPreview(String(url), mediaAccessWorkTaskId)}
-                        style={({ pressed }) => [styles.markPhotoThumbWrap, pressed ? styles.pressed : null]}
-                      >
-                        <CleaningMediaImage token={token} remoteReference={String(url)} accessWorkTaskId={mediaAccessWorkTaskId} style={styles.markPhotoThumb} resizeMode={isDeepCleaningTask ? "contain" : "cover"} />
-                      </Pressable>
-                    </View>
-                  ))}
-                </ScrollView>
+                {beforePhotoThumbnails(true)}
               </View>
             ) : null}
             {isOfflineTask ? (
@@ -2642,15 +2766,16 @@ export default function TaskDetailScreen(props: Props) {
                 ) : null}
               </View>
             ) : null}
-            <Text style={styles.sectionTitle}>{isDeepCleaningTask ? '清洁后照片' : '任务处理'}</Text>
+            {(() => {
+              const photosAndStatus = <>
+            {!isMaintenanceTask ? <Text style={styles.sectionTitle}>{isDeepCleaningTask ? '清洁后照片' : '任务处理'}</Text> : null}
             {isDeepCleaningTask && !deepAfterReady ? <Text style={styles.mutedSmall}>{deepAfterLoadError ? '后图草稿读取失败，请重新打开任务重试；原资料未删除。' : '正在读取后图草稿…'}</Text> : null}
             <Text style={styles.mutedSmall} numberOfLines={2}>
               {deepCleaningPendingReview
                 ? '已提交完成，等待管理员审核'
+                : maintenancePendingReview ? '已提交完成，等待审核'
                 : workRecordReadOnly
                 ? '该工作记录仅供查看，不可修改或再次提交。'
-                : maintenancePendingReview
-                ? '已提交完成，等待审核'
                 : isDeepCleaningTask && !deepCleaningCanComplete
                   ? '当前深清任务仅供查看，请刷新确认任务状态。'
                   : isMaintenanceTask && !maintenanceCanAct
@@ -2671,16 +2796,19 @@ export default function TaskDetailScreen(props: Props) {
                       ? '未完成须填写原因；照片可选，可补充拍照留档'
                       : (requiresMarkPhotos ? '未上传照片（需要拍照/相册上传后才能提交）' : '照片可选，可直接提交，也可补充拍照留档'))}
             </Text>
-            {canEditTaskHandling || canAppendCompletionPhotos ? <View style={styles.compactActionRow}>
+            {canEditTaskHandling || canAppendCompletionPhotos ? (isMaintenanceTask ? <RepairPhotoSourceButtons cameraId="offline-task-mark-camera" libraryId="offline-task-mark-library"
+                cameraDisabled={marking || !maintenanceCanAct} libraryDisabled={marking || !maintenanceCanAct}
+                onCamera={() => { void onAppendPhotosForMarking('camera') }} onLibrary={() => { void onAppendPhotosForMarking('library') }} />
+              : <View style={styles.compactActionRow}>
               <Pressable testID="offline-task-mark-camera" onPress={() => onAppendPhotosForMarking('camera')} disabled={marking || (isMaintenanceTask && !maintenanceCanAct)} style={({ pressed }) => [styles.compactActionBtn, pressed ? styles.pressed : null, marking || (isMaintenanceTask && !maintenanceCanAct) ? styles.compactActionBtnDisabled : null]}>
                 <Ionicons name="camera-outline" size={moderateScale(16)} color={marking || (isMaintenanceTask && !maintenanceCanAct) ? '#9CA3AF' : '#2563EB'} />
-                <Text style={[styles.compactActionText, marking || (isMaintenanceTask && !maintenanceCanAct) ? styles.compactActionTextDisabled : null]}>{canAppendCompletionPhotos ? '补充拍照' : '拍照上传'}</Text>
+                <Text style={[styles.compactActionText, marking || (isMaintenanceTask && !maintenanceCanAct) ? styles.compactActionTextDisabled : null]}>{isMaintenanceTask ? '拍照' : canAppendCompletionPhotos ? '补充拍照' : '拍照上传'}</Text>
               </Pressable>
               <Pressable testID="offline-task-mark-library" onPress={() => onAppendPhotosForMarking('library')} disabled={marking || (isMaintenanceTask && !maintenanceCanAct)} style={({ pressed }) => [styles.compactActionBtn, pressed ? styles.pressed : null, marking || (isMaintenanceTask && !maintenanceCanAct) ? styles.compactActionBtnDisabled : null]}>
                 <Ionicons name="images-outline" size={moderateScale(16)} color={marking || (isMaintenanceTask && !maintenanceCanAct) ? '#9CA3AF' : '#2563EB'} />
-                <Text style={[styles.compactActionText, marking || (isMaintenanceTask && !maintenanceCanAct) ? styles.compactActionTextDisabled : null]}>{canAppendCompletionPhotos ? '补充相册' : '相册上传'}</Text>
+                <Text style={[styles.compactActionText, marking || (isMaintenanceTask && !maintenanceCanAct) ? styles.compactActionTextDisabled : null]}>{isMaintenanceTask ? '相册' : canAppendCompletionPhotos ? '补充相册' : '相册上传'}</Text>
               </Pressable>
-            </View> : null}
+            </View>) : null}
             {maintenancePhotosAwaitingUpload && (canEditTaskHandling || canAppendCompletionPhotos) ? (
               <AppButton
                 testID="maintenance-photo-retry-upload"
@@ -2744,6 +2872,12 @@ export default function TaskDetailScreen(props: Props) {
               </ScrollView>
             ) : null}
 
+              </>
+              const noteAndActions = <>
+            {isMaintenanceTask && !showTaskHandlingControls && task.completion_note ? <View>
+              <Text style={styles.label}>备注</Text>
+              <Text style={styles.summary}>{task.completion_note}</Text>
+            </View> : null}
             {showTaskHandlingControls ? <>
               <Text style={styles.label}>备注（可选）</Text>
               <TextInput
@@ -2755,7 +2889,9 @@ export default function TaskDetailScreen(props: Props) {
                 editable={!maintenancePendingReview}
               />
 
-              <View style={isOfflineTask ? styles.compactCompletionRow : [styles.markRow, isCompactLayout ? styles.actionsRowCompact : null]}>
+              <View testID={isMaintenanceTask ? 'repair-completion-actions' : undefined}
+                style={isMaintenanceTask ? [styles.repairCompletionRow, stackRepairActions ? styles.repairCompletionColumn : null]
+                  : isOfflineTask ? styles.compactCompletionRow : [styles.markRow, isCompactLayout ? styles.actionsRowCompact : null]}>
                 {isDeepCleaningTask ? (
                   <AppButton testID="deep-cleaning-task-complete" label="提交待审核" onPress={() => { void onMarkDone() }} loading={marking} disabled={!deepCleaningCanComplete || !beforeDraftReady || !deepAfterReady} style={styles.maintenanceActionButton} />
                 ) : isMaintenanceTask ? (
@@ -2768,7 +2904,7 @@ export default function TaskDetailScreen(props: Props) {
                     }}
                     loading={marking}
                     disabled={!maintenanceCanComplete}
-                    style={isCompactLayout ? [styles.maintenanceActionButton, styles.maintenanceActionButtonCompact] : styles.maintenanceActionButton}
+                    style={[styles.maintenanceActionButton, stackRepairActions ? styles.maintenanceActionButtonCompact : null]}
                   />
                 ) : (
                   <Pressable
@@ -2789,8 +2925,9 @@ export default function TaskDetailScreen(props: Props) {
                     label="未完成"
                     onPress={() => setShowUnfinished(v => !v)}
                     loading={marking}
+                    tone="outline"
                     disabled={!maintenanceCanUnfinished}
-                    style={isCompactLayout ? [styles.maintenanceActionButton, styles.maintenanceActionButtonCompact] : styles.maintenanceActionButton}
+                    style={[styles.maintenanceActionButton, stackRepairActions ? styles.maintenanceActionButtonCompact : null]}
                   />
                 ) : (
                   <Pressable
@@ -2821,9 +2958,34 @@ export default function TaskDetailScreen(props: Props) {
               </>
               ) : null}
             </> : null}
+              </>
+              return isMaintenanceTask ? repairSection('任务处理', 'repair-detail-handling', correction?.editing ? <>
+                {correction.after}
+                {correction.note}
+                {correction.footer}
+              </> : <>
+                <View testID="repair-detail-after" style={styles.repairPhotoGroup}>
+                  {repairPhotoHeading('维修后照片', completionDisplayPhotoDrafts.length)}
+                  {!completionDisplayPhotoDrafts.length ? <Text style={styles.mutedSmall}>暂无维修后照片</Text> : null}
+                  {photosAndStatus}
+                </View>
+                {maintenanceDomain === 'external' && !showTaskHandlingControls && !task.completion_note
+                  ? <Text style={styles.mutedSmall}>当前记录仅供查看</Text> : noteAndActions}
+              </>, undefined, correction?.editing) : <>{photosAndStatus}{noteAndActions}</>
+            })()}
+
           </View>
         )}
       </View>
+      {canLogOwnFieldWork && token ? (
+        <View style={styles.card} testID="own-field-work-actions">
+          <FieldReplenishmentCard token={token} actorId={fieldWorkActorId} propertyId={fieldWorkPropertyId}
+            sourceTaskId={fieldWorkScope} onOpenOriginal={workTaskId => {
+              if (findWorkTaskItemByAnyId(workTaskId)) props.navigation.navigate('TaskDetail', { id: workTaskId })
+              else Alert.alert('请打开原补货任务', '这条原任务不在当前任务列表中。请切回任务列表核对，已填写的资料会保留。')
+            }} />
+        </View>
+      ) : null}
     </ScrollView>
     <Modal visible={offlineEditOpen} transparent animationType="slide" onRequestClose={() => {
       if (offlineEditBusy) return
@@ -2933,7 +3095,23 @@ export default function TaskDetailScreen(props: Props) {
       </Pressable>
     </Modal>
     </>
-  )
+    )
+  }
+
+  if (isInternalMaintenanceTask && token && user?.id && canRequestWorkerCorrection) {
+    return <WorkerCorrectionCard key={JSON.stringify([task.id, user.id])} token={token}
+      taskId={mediaAccessWorkTaskId || task.id} userId={String(user.id)} accessWorkTaskId={mediaAccessWorkTaskId}
+      renderInline={(correction) => renderDetail(task, correction)} onSaved={(record) => {
+        patchWorkTaskItem(task.id, {
+          summary: record.description,
+          completion_note: record.note,
+          maintenance_before_photo_urls: record.before_photo_urls,
+          completion_photo_urls: record.after_photo_urls,
+        })
+        setMarkNote(record.note)
+      }} />
+  }
+  return renderDetail(task)
 }
 
 const styles = StyleSheet.create({
@@ -2943,6 +3121,10 @@ const styles = StyleSheet.create({
   titleMetaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   titleMainColumn: { flex: 1, minWidth: 0 },
   titleSideColumn: { width: 96, alignItems: 'flex-end' },
+  repairOverviewDateRow: { alignItems: 'center', marginTop: 6 },
+  repairOverviewEditFrame: { width: 'auto', minWidth: layoutTokens.button.iconTouchSize, flexShrink: 0, paddingHorizontal: 4 },
+  repairOverviewEditVisual: { width: 'auto' },
+  repairOverviewEditLabel: { color: '#2563EB', fontSize: 14, fontWeight: '700' },
   titleRowCompact: { alignItems: 'flex-start' },
   title: { flex: 1, minWidth: 0, flexShrink: 1, fontSize: moderateScale(18), lineHeight: moderateScale(23), fontWeight: '900', color: '#111827' },
   statusPill: { minHeight: 26, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
@@ -3013,6 +3195,8 @@ const styles = StyleSheet.create({
   muted: { padding: 16, color: '#6B7280', fontWeight: '700' },
   mutedSmall: { marginTop: 8, color: '#6B7280', fontWeight: '700', fontSize: 12 },
   markWrap: { marginTop: 14 },
+  repairDetailWrap: { gap: 12, marginTop: 12 },
+  repairVisitSummary: { marginTop: 4, paddingBottom: 12 },
   detailPanel: { marginBottom: 4 },
   taskPhotosPanel: { marginTop: 4, marginBottom: 4 },
   label: { marginTop: 14, marginBottom: 8, color: '#111827', fontWeight: '900' },
@@ -3044,7 +3228,11 @@ const styles = StyleSheet.create({
   markPrimaryText: { flexShrink: 1, color: '#FFFFFF', fontWeight: '900', fontSize: 13, lineHeight: 17, textAlign: 'center' },
   completionActionButton: { flex: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
   maintenanceActionButton: { flex: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
-  maintenanceActionButtonCompact: { flexGrow: 0, width: '100%' },
+  repairPhotoGroup: { gap: 8 },
+  repairPhotoHeading: { fontSize: layoutTokens.font.md, fontWeight: '800', color: '#111827' },
+  repairCompletionRow: { marginTop: 14, flexDirection: 'row', alignItems: 'stretch', gap: layoutTokens.button.rowGap },
+  repairCompletionColumn: { flexDirection: 'column' },
+  maintenanceActionButtonCompact: { flex: 0, flexGrow: 0, flexShrink: 0, flexBasis: 'auto', width: '100%' },
   markBtnDisabled: { backgroundColor: '#E5E7EB' },
   editModalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15,23,42,0.45)' },
   editModalCard: { width: '100%', maxHeight: '92%', flexShrink: 1, borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: '#FFFFFF', paddingHorizontal: 16, paddingTop: 14 },

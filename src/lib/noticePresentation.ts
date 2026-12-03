@@ -1,3 +1,4 @@
+import { isManagerFieldNotice, pickTaskRouteIdFromNoticeData } from './noticeTaskTarget'
 import type { Notice } from './noticesStore'
 import { findWorkTaskItemByAnyId, findWorkTaskItemByAnyIds } from './workTasksStore'
 
@@ -64,6 +65,12 @@ function resolvePropertyCode(notice: Notice) {
 
 function resolveRelatedTask(notice: Notice) {
   const data = notice?.data && typeof notice.data === 'object' ? notice.data : {}
+  if (isManagerFieldNotice(data)) {
+    const target = pickTaskRouteIdFromNoticeData(data)
+    // A local turnover projection can represent two bookings even for a single source ID.
+    // Manager updates must render event fields, not fields from that live projection.
+    return target ? findWorkTaskItemByAnyId(target) : null
+  }
   const candidateIds = Array.from(
     new Set(
       [
@@ -171,7 +178,8 @@ export function getPresentedNotice(notice: Notice) {
   const taskLivingPhoto = cleanText((relatedTask as any)?.living_room_photo_url)
   const rawLines = parseLines(notice.content)
   const restockEntries = getRestockEntriesFromNoticeData(data).length ? getRestockEntriesFromNoticeData(data) : getRestockEntries(relatedTask)
-  const taskDate = resolveTaskDate(data, relatedTask)
+  const isManagerUpdate = isManagerFieldNotice(data)
+  const taskDate = resolveTaskDate(data, isManagerUpdate ? null : relatedTask)
   const actorName = resolveActorName(data)
   const guestSpecialRequest = resolveGuestSpecialRequest(data, relatedTask)
   const keysRequired0 = Number((data as any).keys_required ?? (relatedTask as any)?.keys_required)
@@ -206,8 +214,10 @@ export function getPresentedNotice(notice: Notice) {
   if (cleaningTaskKinds.has(kind)) {
     addDetail(contentLines, '任务日期', taskDate)
     addDetail(contentLines, '操作人', actorName || '系统')
-    addDetail(contentLines, '任务要求', guestSpecialRequest || '无')
-    if (keysRequired && keysRequired > 1) addDetail(contentLines, '钥匙要求', `需挂 ${keysRequired} 套钥匙`)
+    if (!isManagerUpdate) {
+      addDetail(contentLines, '任务要求', guestSpecialRequest || '无')
+      if (keysRequired && keysRequired > 1) addDetail(contentLines, '钥匙要求', `需挂 ${keysRequired} 套钥匙`)
+    }
   }
 
   if (kind === 'key_photo_uploaded') {

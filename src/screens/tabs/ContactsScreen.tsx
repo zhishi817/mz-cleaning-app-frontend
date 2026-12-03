@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Image, Linking, Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Image, Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { Ionicons } from '@expo/vector-icons'
 import { getMyProfile, listUsers } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { getContactsSnapshot, setContactsSnapshot, subscribeContactsSnapshot, type ContactItem } from '../../lib/contactsStore'
-import { normalizeAuMobile } from '../../lib/phone'
+import { copyContactNumber, openContactDialer } from '../../lib/contactDialer'
 import { hairline, moderateScale } from '../../lib/scale'
 import type { ContactsStackParamList } from '../../navigation/RootNavigator'
 import { useI18n } from '../../lib/i18n'
 import { API_BASE_URL } from '../../config/env'
+import AppIconButton from '../../components/ui/AppIconButton'
 
 type Props = NativeStackScreenProps<ContactsStackParamList, 'ContactsList'>
 
@@ -143,23 +144,6 @@ export default function ContactsScreen(props: Props) {
 
   const indexLetters = useMemo(() => sections.map(s => s.title), [sections])
 
-  async function call(mobileAu: string | null) {
-    const raw = String(mobileAu || '').trim()
-    if (!raw) {
-      Alert.alert('无法拨打', '未找到号码')
-      return
-    }
-    const phone = normalizeAuMobile(raw)
-    const url = `tel:${phone}`
-    try {
-      const supported = await Linking.canOpenURL(url)
-      if (!supported) throw new Error('not supported')
-      await Linking.openURL(url)
-    } catch {
-      Alert.alert('无法拨打', `请检查设备拨号功能或号码：${raw}`)
-    }
-  }
-
   return (
     <View style={styles.page}>
       <View style={styles.searchWrap}>
@@ -197,33 +181,46 @@ export default function ContactsScreen(props: Props) {
             </View>
           )}
           renderItem={({ item }) => (
-            <Pressable
-              onPress={() => props.navigation.navigate('ContactDetail', { id: item.id })}
-              style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : null]}
-            >
-              {item.avatar_url ? (
-                <Image source={{ uri: item.avatar_url }} style={styles.avatarImg} />
-              ) : (
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{initials(item.name)}</Text>
-                </View>
-              )}
-              <View style={styles.rowMain}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {item.name}
-                </Text>
-                <Text style={styles.mobile} numberOfLines={1}>{item.phone_au || '-'}</Text>
-              </View>
+            <View style={styles.row}>
               <Pressable
                 accessibilityRole="button"
+                onPress={() => props.navigation.navigate('ContactDetail', { id: item.id })}
+                style={({ pressed }) => [styles.contactLink, pressed ? styles.rowPressed : null]}
+              >
+                {item.avatar_url ? (
+                  <Image source={{ uri: item.avatar_url }} style={styles.avatarImg} />
+                ) : (
+                  <View style={styles.avatar}>
+                    <Text style={styles.avatarText}>{initials(item.name)}</Text>
+                  </View>
+                )}
+                <View style={styles.rowMain}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.mobile} numberOfLines={1}>{item.phone_au || '-'}</Text>
+                </View>
+              </Pressable>
+              {item.phone_au?.trim() ? (
+                <AppIconButton
+                  accessibilityLabel={t('contacts_copy_number')}
+                  testID={`copy-${item.id}`}
+                  onPress={() => copyContactNumber(item.phone_au, {
+                    success: t('contacts_number_copied'),
+                    failure: t('contacts_copy_failed'),
+                  })}
+                >
+                  <Ionicons name="copy-outline" size={moderateScale(17)} color="#6B7280" />
+                </AppIconButton>
+              ) : null}
+              <AppIconButton
                 accessibilityLabel={`call-${item.id}`}
-                onPress={() => call(item.phone_au)}
-                style={({ pressed }) => [styles.callBtn, pressed ? styles.rowPressed : null]}
-                hitSlop={10}
+                onPress={() => openContactDialer(item.phone_au)}
+                visualStyle={styles.callBtn}
               >
                 <Ionicons name="call" size={moderateScale(18)} color="#2563EB" />
-              </Pressable>
-            </Pressable>
+              </AppIconButton>
+            </View>
           )}
           ItemSeparatorComponent={() => <View style={styles.sep} />}
           contentContainerStyle={styles.content}
@@ -281,8 +278,8 @@ const styles = StyleSheet.create({
     borderColor: '#EEF0F6',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
   },
+  contactLink: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 },
   rowPressed: { opacity: 0.92 },
   sep: { height: 10 },
   avatar: {
@@ -299,15 +296,10 @@ const styles = StyleSheet.create({
   name: { fontSize: moderateScale(15), fontWeight: '900', color: '#111827' },
   mobile: { marginTop: 4, color: '#6B7280', fontWeight: '700' },
   callBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    borderRadius: 20,
     backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
     borderWidth: hairline(),
     borderColor: '#DBEAFE',
-    flexShrink: 0,
   },
   index: {
     position: 'absolute',

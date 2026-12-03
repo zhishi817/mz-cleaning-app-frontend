@@ -112,7 +112,10 @@ jest.mock('../../lib/api', () => {
   const actual = jest.requireActual('../../lib/api')
   return {
     ...actual,
+    workerCorrection: jest.fn(async () => null),
+    getWorkerVisitContext: jest.fn(async () => null),
     uploadCleaningMedia: jest.fn(async () => ({ url: 'http://example.com/k.jpg' })),
+    getFollowupWorkTask: jest.fn(async () => { throw new Error('fixture transient read prevented') }),
     getWorkTaskFormPhotos: jest.fn(async () => ({ items: [] })),
     markWorkTask: jest.fn(async () => ({ ok: true })),
     submitDeepCleaningCompletion: jest.fn(async () => ({ ok: true, status: 'pending_review', workflow_status: 'pending_review', available_actions: [], repair_photo_urls: ['mzapp/deep-after.jpg'], work_record_state: 'pending_review', work_record_read_only: true, counts_as_active_task: false })),
@@ -185,6 +188,7 @@ beforeEach(() => {
   require('../../lib/api').uploadMzappMedia.mockReset().mockResolvedValue({ url: 'mzapp/completion-photo.jpg' })
   mockKeyQueueItem = null
   mockPendingCompletionPhotoReferences = []
+  require('../../lib/api').getFollowupWorkTask.mockReset().mockRejectedValue(new Error('fixture transient read prevented'))
   require('../../lib/api').getWorkTaskFormPhotos.mockClear()
   require('../../lib/api').submitMaintenanceExecutorAction.mockClear()
   require('../../lib/workTaskCompletionPhotoPending').clearPendingWorkTaskCompletionPhotoReferences.mockClear()
@@ -609,7 +613,11 @@ test('cleaning task with empty server actions does not fall back to generic mark
   snapshot.items[0].available_actions = previousActions
 })
 
-test('maintenance executor complete and unfinished controls share the same flexible width', async () => {
+test.each([
+  { width: 390, fontScale: 1, stacked: false },
+  { width: 390, fontScale: 2, stacked: true },
+])('repair action pair has equal geometry (width $width, scale $fontScale)', async ({ width, fontScale, stacked }) => {
+  const dimensions = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width, height: 844, scale: 2, fontScale })
   const store = require('../../lib/workTasksStore')
   const snapshot = store.getWorkTasksSnapshot()
   const previousTask = { ...snapshot.items[0] }
@@ -639,9 +647,25 @@ test('maintenance executor complete and unfinished controls share the same flexi
 
     const completeStyle = StyleSheet.flatten(ui.getByTestId('maintenance-task-complete').props.style)
     const unfinishedStyle = StyleSheet.flatten(ui.getByTestId('maintenance-task-not-complete').props.style)
-    expect(completeStyle).toEqual(expect.objectContaining({ flex: 1, flexBasis: 0, minWidth: 0 }))
-    expect(unfinishedStyle).toEqual(expect.objectContaining({ flex: 1, flexBasis: 0, minWidth: 0 }))
+    expect(completeStyle).toMatchObject(stacked
+      ? { flex: 0, flexBasis: 'auto', minWidth: 0, width: '100%' }
+      : { flex: 1, flexBasis: 0, minWidth: 0 })
+    for (const field of ['flex', 'flexGrow', 'flexShrink', 'flexBasis', 'minWidth', 'minHeight', 'borderRadius', 'paddingHorizontal']) {
+      expect(unfinishedStyle[field]).toEqual(completeStyle[field])
+    }
+    expect(StyleSheet.flatten(ui.getByTestId('repair-completion-actions').props.style)).toMatchObject({ flexDirection: stacked ? 'column' : 'row', alignItems: 'stretch' })
+    expect(completeStyle.minHeight).toBeGreaterThanOrEqual(44)
+    expect(ui.getAllByText('维修前照片（0）')).toHaveLength(1)
+    expect(ui.getAllByText('维修后照片（0）')).toHaveLength(1)
+    expect(StyleSheet.flatten(ui.getByText('维修前照片（0）').props.style))
+      .toEqual(StyleSheet.flatten(ui.getByText('维修后照片（0）').props.style))
+    expect(ui.getByTestId('repair-detail-handling').props.accessibilityState.expanded).toBe(true)
+    fireEvent.press(ui.getByTestId('repair-detail-handling'))
+    expect(ui.queryByTestId('maintenance-task-complete')).toBeNull()
+    fireEvent.press(ui.getByTestId('repair-detail-handling'))
+    expect(ui.getByTestId('maintenance-task-complete')).toBeTruthy()
   } finally {
+    dimensions.mockRestore()
     snapshot.items[0] = previousTask
   }
 })
@@ -703,6 +727,49 @@ test('maintenance executor completion uses the dedicated workflow action instead
   } finally {
     snapshot.items[0] = previousTask
   }
+})
+
+test.each(['pending_review','closed'])('external %s repair separates existing photo groups and has no executor or correction controls', async (stage) => {
+  const snapshot = require('../../lib/workTasksStore').getWorkTasksSnapshot()
+  const previous = snapshot.items[0]
+  const api = require('../../lib/api')
+  api.workerCorrection.mockClear()
+  snapshot.items[0] = {
+    ...previous, id: 'external_maintenance_orders:ext1', title: '更换门锁', task_kind: 'maintenance',
+    source_type: 'external_maintenance_orders', source_id: 'ext1', status: stage === 'closed' ? 'done' : 'pending_review',
+    property: { code: 'unrelated-internal', address: 'internal-address', wifi_password: 'never-display' },
+    available_actions: [], summary: '处理了更换门锁', completion_note: '原工单处理说明',
+    start_time: stage === 'closed' ? '' : '10:00', end_time: '12:00',
+    photo_urls: ['mzapp/existing-before.jpg'], completion_photo_urls: ['mzapp/existing-after.jpg'],
+    maintenance_workflow: { domain: 'external', status: stage, available_actions: ['executor_complete'] },
+  }
+  const TaskDetailScreen = require('./TaskDetailScreen').default as React.ComponentType<any>
+  const ui = render(<I18nProvider><TaskDetailScreen navigation={{ goBack: jest.fn(), setParams: jest.fn() }}
+    route={{ params: { id: 'external_maintenance_orders:ext1' } }} /></I18nProvider>)
+  try {
+    expect(await ui.findByText('更换门锁')).toBeTruthy()
+    expect(ui.getByText('外部维修')).toBeTruthy()
+    expect(ui.queryByText('unrelated-internal')).toBeNull()
+    expect(ui.queryByText('internal-address')).toBeNull()
+    expect(ui.queryByText(/退房时间|入住时间/)).toBeNull()
+    expect(ui.getByTestId('repair-detail-before')).toBeTruthy()
+    expect(ui.getByTestId('repair-detail-after')).toBeTruthy()
+    expect(ui.getByTestId('maintenance-before-photo-0')).toBeTruthy()
+    expect(ui.getByTestId('maintenance-action-photo-0')).toBeTruthy()
+    expect(ui.getAllByText('维修前照片（1）')).toHaveLength(1)
+    expect(ui.getAllByText('维修后照片（1）')).toHaveLength(1)
+    fireEvent.press(ui.getByTestId('repair-detail-issue'))
+    expect(ui.queryByTestId('repair-detail-before')).toBeNull()
+    expect(ui.getByTestId('repair-detail-after')).toBeTruthy()
+    fireEvent.press(ui.getByTestId('repair-detail-handling'))
+    expect(ui.queryByTestId('repair-detail-after')).toBeNull()
+    fireEvent.press(ui.getByTestId('repair-detail-handling'))
+    expect(ui.getByText('原工单处理说明')).toBeTruthy()
+    expect(ui.queryByTestId('offline-task-mark-camera')).toBeNull()
+    expect(ui.queryByTestId('maintenance-task-complete')).toBeNull()
+    expect(ui.queryByTestId('maintenance-task-not-complete')).toBeNull()
+    expect(api.workerCorrection).not.toHaveBeenCalled()
+  } finally { ui.unmount(); snapshot.items[0] = previous }
 })
 
 test('task detail hides weak-network key sync error text while keeping pending state', async () => {
@@ -1310,7 +1377,7 @@ test('offline task photos force a historical HTTPS reference through the exact-t
   }
 })
 
-test('internal maintenance detail refreshes a cached task once and renders returned before-repair photos', async () => {
+test('internal maintenance detail reads one exact task and renders before photos without touching the list', async () => {
   const store = require('../../lib/workTasksStore')
   const snapshot = store.getWorkTasksSnapshot()
   const previousTask = { ...snapshot.items[0] }
@@ -1326,11 +1393,8 @@ test('internal maintenance detail refreshes a cached task once and renders retur
     available_actions: [],
   }
   refreshMock.mockClear()
-  refreshMock.mockImplementationOnce(async () => {
-    await store.patchWorkTaskItem('w1', {
-      maintenance_before_photo_urls: ['mzapp/maintenance-before-refreshed.jpg'],
-    })
-  })
+  const lookup = require('../../lib/api').getFollowupWorkTask as jest.Mock
+  lookup.mockResolvedValueOnce({ ...snapshot.items[0], maintenance_before_photo_urls: ['mzapp/maintenance-before-refreshed.jpg'] })
   try {
     const TaskDetailScreen = require('./TaskDetailScreen').default as React.ComponentType<any>
     const ui = render(
@@ -1340,14 +1404,14 @@ test('internal maintenance detail refreshes a cached task once and renders retur
     )
 
     await waitFor(() => {
-      expect(refreshMock).toHaveBeenCalledTimes(1)
-      expect(refreshMock).toHaveBeenCalledWith(expect.objectContaining({ token: 't1', userId: 'u1', view: 'mine' }))
-      expect(snapshot.items[0].maintenance_before_photo_urls).toEqual(['mzapp/maintenance-before-refreshed.jpg'])
-      expect(ui.getByText('维修前照片')).toBeTruthy()
+      expect(lookup).toHaveBeenCalledTimes(1)
+      expect(lookup).toHaveBeenCalledWith('t1', 'w1', 'mine')
+      expect(snapshot.items[0].maintenance_before_photo_urls).toBeUndefined()
+      expect(ui.getByText('维修前照片（1）')).toBeTruthy()
       expect(ui.getByTestId('maintenance-before-photo-0')).toBeTruthy()
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(refreshMock).toHaveBeenCalledTimes(1)
+    expect(refreshMock).not.toHaveBeenCalled()
   } finally {
     refreshMock.mockReset()
     refreshMock.mockImplementation(async () => {})
@@ -1371,7 +1435,8 @@ test('internal maintenance detail keeps the cached task usable when its one refr
     available_actions: [],
   }
   refreshMock.mockClear()
-  refreshMock.mockRejectedValueOnce(new Error('network unavailable'))
+  const lookup = require('../../lib/api').getFollowupWorkTask as jest.Mock
+  lookup.mockRejectedValueOnce(new Error('network unavailable'))
   try {
     const TaskDetailScreen = require('./TaskDetailScreen').default as React.ComponentType<any>
     const ui = render(
@@ -1381,12 +1446,13 @@ test('internal maintenance detail keeps the cached task usable when its one refr
     )
 
     await waitFor(() => {
-      expect(refreshMock).toHaveBeenCalledTimes(1)
+      expect(lookup).toHaveBeenCalledTimes(1)
+      expect(refreshMock).not.toHaveBeenCalled()
       expect(ui.getByText('洗衣房门故障')).toBeTruthy()
       expect(ui.queryByText('维修前照片')).toBeNull()
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(refreshMock).toHaveBeenCalledTimes(1)
+    expect(refreshMock).not.toHaveBeenCalled()
     expect(snapshot.items[0].source_id).toBe('maintenance-refresh-failure-1')
   } finally {
     refreshMock.mockReset()
@@ -3003,4 +3069,200 @@ describe('MZ118 ordinary offline task private completion photo lifecycle', () =>
     expect(mockCompletionDrafts['w1:u1'][0].remote_reference).toBe('mzapp/completion-photo.jpg')
     expect(api.submitMaintenanceExecutorAction).not.toHaveBeenCalled()
   })
+})
+
+test.each([
+  { state: 'pending_review', assignee: 'u1', performer: 'u1', role: 'maintenance_staff', lookUpCorrection: true, lookUpVisit: true, granted: true },
+  { state: 'reassigned', assignee: 'u1', performer: 'u1', role: 'maintenance_staff', lookUpCorrection: true, lookUpVisit: false, granted: false },
+  { state: 'reassigned', assignee: null, performer: 'u1', role: 'maintenance_staff', lookUpCorrection: true, lookUpVisit: false, granted: true },
+  { state: 'pending_review', assignee: 'other-worker', performer: 'other-worker', role: 'maintenance_staff', lookUpCorrection: false, lookUpVisit: false, granted: false },
+  { state: 'completed', assignee: 'u1', performer: 'u1', role: 'maintenance_staff', lookUpCorrection: false, lookUpVisit: false, granted: false },
+  { state: 'pending_review', assignee: 'u1', performer: 'u1', role: 'cleaner', lookUpCorrection: false, lookUpVisit: false, granted: false },
+])('worker repair authorization: $state assignee=$assignee performer=$performer role=$role', async ({ state, assignee, performer, role, lookUpCorrection, lookUpVisit, granted }) => {
+  const { setMediaCaptureSession, clearMediaCaptureSession } = require('../../lib/mediaCaptureIdentity')
+  setMediaCaptureSession('u1', 't1')
+  const { getWorkTasksSnapshot } = require('../../lib/workTasksStore')
+  const api = require('../../lib/api')
+  const snapshot = getWorkTasksSnapshot()
+  const previousTask = snapshot.items[0]
+  const previousUser = mockAuthState.user
+  const canonicalId = 'property_maintenance:worker-correction-fixture'
+  const displayId = `${canonicalId}::record:${state}`
+  api.workerCorrection.mockClear()
+  api.getWorkerVisitContext.mockClear()
+  if (granted) api.workerCorrection.mockResolvedValueOnce({
+    revision: 'test-r1', description: '测试说明', note: '', before_photo_urls: [], after_photo_urls: [],
+  })
+  snapshot.items[0] = {
+    ...previousTask, id: displayId, media_access_work_task_id: canonicalId, source_type: 'property_maintenance',
+    source_id: 'repair-fixture', task_kind: 'maintenance', assignee_id: assignee, status: state === 'completed' ? 'done' : 'pending_review', completed_by_user_id: performer,
+    work_record_state: state, work_record_read_only: true, maintenance_workflow: { domain: 'internal', status: state === 'completed' ? 'closed' : 'pending_review', available_actions: [] },
+  }
+  mockAuthState.user = { ...previousUser, id: 'u1', role, roles: [role] }
+  const TaskDetailScreen = require('./TaskDetailScreen').default
+  const ui = render(<I18nProvider><TaskDetailScreen navigation={{ goBack: jest.fn(), setParams: jest.fn() }} route={{ params: { id: displayId } }} /></I18nProvider>)
+  try {
+    if (granted) expect(await ui.findByTestId('worker-correction-open')).toBeTruthy()
+    else expect(ui.queryByTestId('worker-correction-open')).toBeNull()
+    if (lookUpCorrection) expect(api.workerCorrection).toHaveBeenCalledWith('t1', canonicalId)
+    else expect(api.workerCorrection).not.toHaveBeenCalled()
+    if (lookUpVisit) expect(api.getWorkerVisitContext).toHaveBeenCalledWith('t1', canonicalId)
+    else expect(api.getWorkerVisitContext).not.toHaveBeenCalled()
+  } finally {
+    ui.unmount()
+    clearMediaCaptureSession()
+    snapshot.items[0] = previousTask
+    mockAuthState.user = previousUser
+  }
+})
+
+test('places Edit beside the date on the right and edits an authorized repair in place', async () => {
+  const { setMediaCaptureSession, clearMediaCaptureSession } = require('../../lib/mediaCaptureIdentity')
+  setMediaCaptureSession('u1', 't1')
+  const store = require('../../lib/workTasksStore')
+  const api = require('../../lib/api')
+  const snapshot = store.getWorkTasksSnapshot()
+  const previousTask = snapshot.items[0]
+  const previousUser = mockAuthState.user
+  const canonicalId = 'property_maintenance:worker-inline-fixture'
+  const displayId = `${canonicalId}::record:pending_review`
+  const saved = { revision: 'inline-r1', description: '原本维修内容', note: '上次提交备注', before_photo_urls: ['before.jpg'], after_photo_urls: ['after.jpg'] }
+  api.workerCorrection.mockClear()
+  api.workerCorrection.mockResolvedValueOnce(saved).mockResolvedValueOnce({ ...saved, revision: 'inline-r2', note: '修改后的备注' })
+  snapshot.items[0] = {
+    ...previousTask, id: displayId, media_access_work_task_id: canonicalId, source_type: 'property_maintenance',
+    source_id: 'worker-inline-fixture', task_kind: 'maintenance', assignee_id: 'u1', status: 'pending_review',
+    completed_by_user_id: 'u1', work_record_state: 'pending_review', work_record_read_only: true,
+    summary: saved.description, completion_note: saved.note,
+    maintenance_before_photo_urls: saved.before_photo_urls, completion_photo_urls: saved.after_photo_urls,
+    maintenance_workflow: { domain: 'internal', status: 'pending_review', available_actions: [] },
+  }
+  mockAuthState.user = { ...previousUser, id: 'u1', role: 'maintenance_staff', roles: ['maintenance_staff'] }
+  const TaskDetailScreen = require('./TaskDetailScreen').default
+  const focusListeners = new Map<string, Set<() => void>>()
+  let focused = true
+  const navigation = {
+    goBack: jest.fn(),
+    setParams: jest.fn(),
+    setOptions: jest.fn(),
+    isFocused: () => focused,
+    addListener: (event: string, callback: () => void) => {
+      const callbacks = focusListeners.get(event) || new Set<() => void>()
+      callbacks.add(callback)
+      focusListeners.set(event, callbacks)
+      return () => { callbacks.delete(callback) }
+    },
+  }
+  const setFocus = (next: boolean) => {
+    focused = next
+    for (const callback of focusListeners.get(next ? 'focus' : 'blur') || []) callback()
+  }
+  const screen = (id: string) => <I18nProvider><TaskDetailScreen navigation={navigation} route={{ key: 'reuse', params: { id } }} /></I18nProvider>
+  const ui = render(screen(displayId))
+  try {
+    const edit = await ui.findByTestId('worker-correction-open')
+    const dateRow = ui.getByTestId('repair-detail-date')
+    const dateText = ui.getByTestId('repair-detail-date-text')
+    type RenderNode = { type: unknown; props: { testID?: string } }
+    const orderedItems: RenderNode[] = dateRow.findAll((node: RenderNode) => typeof node.type === 'string'
+      && (node.props.testID === dateText.props.testID || node.props.testID === edit.props.testID))
+    expect(orderedItems.map((node) => node.props.testID)).toEqual(['repair-detail-date-text', 'worker-correction-open'])
+    expect(dateRow).toHaveStyle({ flexDirection: 'row', alignItems: 'center' })
+    expect(dateText).toHaveStyle({ flex: 1, minWidth: 0 })
+    expect(edit).toHaveStyle({ minWidth: 44, flexShrink: 0 })
+    expect(ui.getAllByTestId('worker-correction-open')).toHaveLength(1)
+    expect(navigation.setOptions).not.toHaveBeenCalled()
+    expect(ui.getByText('原本维修内容')).toBeTruthy()
+    expect(ui.getByText('上次提交备注')).toBeTruthy()
+    expect(ui.queryByTestId('worker-correction-description')).toBeNull()
+    act(() => setFocus(false))
+    expect(ui.queryByTestId('worker-correction-open')).toBeNull()
+    act(() => setFocus(true))
+    fireEvent.press(ui.getByTestId('repair-detail-handling'))
+    fireEvent.press(await ui.findByTestId('worker-correction-open'))
+    expect(ui.queryByTestId('worker-correction-open')).toBeNull()
+    expect(ui.getByText('维修内容')).toBeTruthy()
+    expect(ui.getByText('任务处理')).toBeTruthy()
+    expect(ui.queryByText('更正提交内容')).toBeNull()
+    expect(ui.queryByText('问题描述')).toBeNull()
+    expect(ui.queryByText('处理说明')).toBeNull()
+    expect(ui.queryByTestId('repair-detail-before')).toBeNull()
+    expect(ui.queryByTestId('repair-detail-after')).toBeNull()
+    expect(ui.getByTestId('worker-correction-description').props.value).toBe(saved.description)
+    expect(ui.getByLabelText('备注').props.value).toBe(saved.note)
+    expect(ui.getAllByText('拍照')).toHaveLength(2)
+    expect(ui.getAllByText('相册')).toHaveLength(2)
+    fireEvent.changeText(ui.getByLabelText('备注'), '修改后的备注')
+    expect(ui.getByLabelText('备注').props.value).toBe('修改后的备注')
+    await act(async () => { fireEvent.press(ui.getByTestId('worker-correction-save')) })
+    await waitFor(() => expect(ui.queryByTestId('worker-correction-note')).toBeNull())
+    expect(api.workerCorrection).toHaveBeenLastCalledWith('t1', canonicalId, { revision: 'inline-r1', note: '修改后的备注' })
+    expect(store.patchWorkTaskItem).toHaveBeenCalledWith(displayId, expect.objectContaining({ completion_note: '修改后的备注' }))
+    expect(ui.getByTestId('repair-detail-handling').props.accessibilityState.expanded).toBe(false)
+    expect(await ui.findByTestId('worker-correction-open')).toBeTruthy()
+    snapshot.items.push({ ...previousTask, id: 'inline-edit-ineligible' })
+    ui.rerender(screen('inline-edit-ineligible'))
+    expect(ui.queryByTestId('worker-correction-open')).toBeNull()
+    expect(ui.queryByTestId('worker-correction-description')).toBeNull()
+    expect(navigation.setOptions).not.toHaveBeenCalled()
+  } finally {
+    ui.unmount()
+    clearMediaCaptureSession()
+    snapshot.items = snapshot.items.filter((item: any) => item.id !== 'inline-edit-ineligible')
+    snapshot.items[0] = previousTask
+    mockAuthState.user = previousUser
+  }
+})
+
+test('existing worker deep clean launch loads the exact mine-scoped related business date', async () => {
+  const store = require('../../lib/workTasksStore')
+  const snapshot = store.getWorkTasksSnapshot()
+  const previousTask = snapshot.items[0]
+  const previousUser = mockAuthState.user
+  store.requestWorkTasksRefresh.mockClear()
+  snapshot.items[0] = { ...previousTask, id: 'unrelated' }
+  mockAuthState.user = { ...previousUser, id: 'u1', role: 'maintenance_staff', roles: ['maintenance_staff'] }
+  const TaskDetailScreen = require('./TaskDetailScreen').default
+  const ui = render(<I18nProvider><TaskDetailScreen navigation={{ goBack: jest.fn(), setParams: jest.fn() }} route={{ params: { id: 'old-deep-clean', workerRelatedDate: '2026-09-01' } }} /></I18nProvider>)
+  try {
+    await waitFor(() => expect(store.requestWorkTasksRefresh).toHaveBeenCalledWith(expect.objectContaining({
+      date_from: '2026-09-01', date_to: '2026-09-01', view: 'mine', userId: 'u1',
+    })))
+  } finally {
+    ui.unmount()
+    snapshot.items[0] = previousTask
+    mockAuthState.user = previousUser
+  }
+})
+
+test('shows restock on active own internal work but does not add a generic task-creation entry', () => {
+  const snapshot = require('../../lib/workTasksStore').getWorkTasksSnapshot()
+  const previousTask = snapshot.items[0]
+  const previousUser = mockAuthState.user
+  const base = {
+    ...previousTask, id:'property_maintenance:m1',property_id:'p1',source_id:'m1',source_type:'property_maintenance',
+    task_kind:'maintenance',status:'assigned',assignee_id:'u1',work_record_read_only:false,
+    maintenance_workflow:{ status:'assigned',available_actions:['executor_complete','executor_unfinished'] },
+  }
+  mockAuthState.user = { id:'u1',username:'tester',role:'maintenance_staff' }
+  snapshot.items[0] = base
+  const Screen = require('./TaskDetailScreen').default
+  const navigation = { navigate:jest.fn(),goBack:jest.fn(),setOptions:jest.fn() }
+  const body = () => <I18nProvider><Screen navigation={navigation} route={{ params:{id:base.id} }} /></I18nProvider>
+  let ui = render(body())
+  try {
+    expect(ui.getByText('登记已补日用品')).toBeTruthy()
+    expect(ui.queryByText('登记其他现场工作')).toBeNull()
+    for (const patch of [{assignee_id:'other'},{work_record_read_only:true},{source_type:'external_maintenance_orders'},{property_id:null},
+      {maintenance_workflow:{status:'pending_review',available_actions:[]}}]) {
+      ui.unmount()
+      snapshot.items[0]={...base,...patch}
+      ui=render(body())
+      expect(ui.queryByTestId('own-field-work-actions')).toBeNull()
+    }
+  } finally {
+    ui.unmount()
+    snapshot.items[0]=previousTask
+    mockAuthState.user=previousUser
+  }
 })

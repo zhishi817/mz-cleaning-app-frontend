@@ -1,5 +1,561 @@
 # Change Release Ledger
 
+## CRL-20261201-004 — MZ-121 通讯录拨号与复制号码
+
+- **Repository:** `mobile`
+- **Status:** in-progress; versioned in the selected release candidate only
+- **Updated:** 2026-12-01 UTC
+- **Board:** MZ-121
+- **Request:** User selected this exact unit for the joint 2026-12-01 MZ release batch, after processing MZ-127.
+- **Outcome:** 按设备发起系统拨号；号码可复制。
+
+### Implementation
+
+- Consolidate the scoped source and tests into the latest Dev base. Earlier local source evidence: mobile/CRL-20261123-001.
+- Reconciled shared routes and UI; unrelated prior candidates and external worker new intake remain excluded.
+
+### Files / Areas
+
+- `src/lib/contactDialer.test.ts` — scoped change.
+- `src/lib/contactDialer.ts` — scoped change.
+- `src/lib/i18n.tsx` — scoped change.
+- `src/screens/contacts/ContactDetailScreen.tsx` — scoped change.
+- `src/screens/tabs/ContactsScreen.test.tsx` — scoped change.
+- `src/screens/tabs/ContactsScreen.tsx` — scoped change.
+
+- `docs/change-release-ledger.md` — tracking current batch scope.
+
+### Impact / Dependencies
+
+- No database migration or updated native dependency. Backend and app components must deploy compatibly where both are selected. None has been deployed from this batch.
+
+### Validation
+
+- See the joint QA record; production and physical Huawei validation were not performed.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/lib/contactDialer.test.ts` — SHA-256: `1004af26a2d4f5f4272c51c5fd4825b73a673c2f3960950a77e788d67b67464f`
+- `src/lib/contactDialer.ts` — SHA-256: `15be774c800f4160647c465c6178ab806c228567cbaf728de01abcedc416382a`
+- `src/lib/i18n.tsx` — SHA-256: `a4da8290076d072ed24bb4e6c2b5928d2aec46d8e3f2a417fbbd067dee96a546`
+- `src/lib/i18n.tsx` — SHA-256: `aebc6f83ba6ad8a78b8c33cea63ae3a60bf99e86128009ac236e169b6a5172d3`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `1ba9a52446bce68adbbdf5d03e639e15683161e8b6c4760b451ab133f003532e`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `3b92b70fbf07556183b0fd25a0a89609a84649d4bad5ccbd7b45a1bc578b10b6`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `7817d0e0eb1398b29d20cd2f5f819355b0aed8c3d888b38c094d845f89667b4a`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `88f1a73a3a418c19a0d53511b2476acb7ae0a645b879fffd54ddaca1b14a8cfa`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `d22d00568b365e7ba40374637d671a81f0914af2e5a95c4639c8f2e94d2cd532`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `d74c77c3a8b73bc5a3bd71df00f8b9257cb6ffdccf87f8ad9ec4bb2c2cfe6c4d`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `f7753c9723d9b05357895bd858bf0dd7b987d49ffd27610b938272b4a88ab783`
+- `src/screens/contacts/ContactDetailScreen.tsx` — SHA-256: `fc644a5b3e359e9b80a97d970a6d3702ccee052f22038eeec36b613cca58dc61`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `2f032ba0ce6ae1f71fa1b2c307d00dabf9ca811b4371f99dcdda2405867acbcc`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `35815ac415aa59e29c2229c83ff7a28f9cd4a27ebf0a8d08e718a1353f0c48c0`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `50a386abc4fad1f81337d2bbb7b7f786403e5026a291141318099d5c8e4101bc`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `5c9e8efc72d51640b2eedbc30c9dd00c396168a70de7a9d86a7cdd18a2262b46`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `5eb286b9226ade48757abe1a08864cdc870b85b41685ed70c2fe5358088e95f1`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `61c6451cb998f453f9c2c7b80a8d33fec2b8f1ec98569d82f7318477e8c8e5ea`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `694334777c95a34bcabfa4921aa1ee717d50268617afd1a830037ebdcfc10608`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `7177f4857118431d335c050acca1f0d8771a836daff43159707637caeb31ae7a`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `8e076f397d9baf5a460ccb60a01428e3093c62dbbb34935fec440a2555394547`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `953c73475bcc694dc559c3e67e93dd31ea2bda7fe91d44028a8338faf686cce9`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `999bc1b95103b8eedbac6bdf93618507b4e8822cfbce919ad4de795a3cae61e3`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `b1f2d6ec4ceff9ba03c7ba394091eb9ce68d9cf45892854f71c54875b8a48d1e`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `cb947a7ca86e250055e4233ba26b783034f710638cdce414387d23bfe1c89ab0`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `d20a1088b34ce9f9041d615c1df20c29bec85a80e38d2eb1439d71e5952dac04`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `ede250f9ffd64a50a10d2d9ba5293dbfb9e69ebb5790d6286cdfbff1b269b15e`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `fcd04efa683fadd23b2a08e4bfad6155161e24237ec0634ecd86c12a024505b8`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `03f99a9b4aeed2379d38ce3435ae84749e0daf0440801fac50f0125310ca98d7`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `0a1a32a6cb31d2e6796c331e25f90879c3fe89c83521609f77c6013f9d982c56`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `2008e733282418ba98f682746d5559ab7d0d47ef005c86e524155a142e501215`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `4f8c07cdcd1a3988d6aeeba6f247c01371b4041c7bdcf59e16e3cb8b0c7b66ca`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `5f7caa7190adf68164ca0ce6197341c8f21ec4a920dbacd385b328ebc3490c59`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `6e8f337c24c4d9e0afde1a0ddf0ecb1280e92fd28769586dd94d51f4b6961089`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `714fba3346470607a18861c17d508d84f5c5cdd7d53bddd99c72fe336cbd367f`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `7f4e90d587ce9d0622473f049b6126a3c8e9ea36d152e9da1949255d318ba0d5`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `831e10eb4da1d62a5916980ddfafa8d4acfa792e2b2438feaafbff9ed159786d`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `9b7fba0e07f3cd5811b16bdd699f8fc2212302ec076c87599179df405cfb7c9b`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `9b8f3bdbe33dd0c07e2ba8af95816ec8c595394b60d01af6b72572979b7dc010`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `a4236fa4b631ec69cd95ad942a92d4c29f354881673a6659ff3cefc5fa311778`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `cbff9a7f7108ea8af17e8a8c68e51f75d294aa6801747ce4fdca4b64c0528e3f`
+
+### Release Attempts
+
+#### RA-20261201-210
+
+- Repository: `mobile`
+- Selected CRLs: `CRL-20261201-004`, `CRL-20261201-005`, `CRL-20261201-006`, `CRL-20261201-007`, `CRL-20261201-008`, `CRL-20261201-009`
+- Selected CRL identities: `mobile/CRL-20261201-004`, `mobile/CRL-20261201-005`, `mobile/CRL-20261201-006`, `mobile/CRL-20261201-007`, `mobile/CRL-20261201-008`, `mobile/CRL-20261201-009`
+- Intended action: `commit`
+- Branch: `codex/mz-selected-dec01`
+- Base: `origin/Dev@26629a168becd76959bfa12603d29e3cc078ca5f`; fetched at `2026-12-01T01:33:10Z`
+- Candidate patch SHA-256: `61e55a7a77803a1fe4bcd5bb71c6b70d8d0a95d244b09af703ba96d23270c846`
+- Commit SHA: `5dffffca2ff3ef1655fac923c55f2a40871aa4ba`; reviewed content commit.
+- Dependencies: `root/CRL-20261201-006@acea2e93f970d72d573b17cef6c18cb644332c5e`
+- Required validation: `PASS`; approved isolated database replay and backend scoped routes, backend TypeScript, web whole unit test 395 and Next build, mobile full check:ci 101 suites/1159 tests, schema-only Dev and production evidence; no hardware or production rollout claimed.
+- Shared-hunk review: `PASS`; shared path mapping documented; integrated session guards protect the exact 127/133/135 and worker routes. All staged non-ledger hunks recorded. Scoped 137 extraction excludes unrelated list ordering/pagination and 134 previous branch changes.
+- Generated-file review: `PASS`; no secrets, generated artifacts, migration files, native config/dependency changes or unrelated code.
+- Technical state: `committed`
+- User authorization: `selected-for-commit`; user explicitly requested joint commit and push for exactly MZ-121,129,130,135,127,122,123,133,134,137 after correcting MZ-127; push must be separately approved against exact repo/branch and SHA.
+- Independent review: `GO` for exact local commit only; late session guard delta verified; App build compatibility and Huawei physical acceptance remain staged for their own checks.
+- Action conclusion: `GO`; blockers: none for commit. No PR, push, deployment or OTA performed.
+
+
+## CRL-20261201-005 — MZ-129 安卓底栏安全区域
+
+- **Repository:** `mobile`
+- **Status:** in-progress; versioned in the selected release candidate only
+- **Updated:** 2026-12-01 UTC
+- **Board:** MZ-129
+- **Request:** User selected this exact unit for the joint 2026-12-01 MZ release batch, after processing MZ-127.
+- **Outcome:** 安卓底栏跟随设备实报底部空间，不改 iOS。
+
+### Implementation
+
+- Consolidate the scoped source and tests into the latest Dev base. Earlier local source evidence: mobile/CRL-20261123-002.
+- Reconciled shared routes and UI; unrelated prior candidates and external worker new intake remain excluded.
+
+### Files / Areas
+
+- `src/navigation/AppBottomTabBar.test.tsx` — scoped change.
+- `src/navigation/AppBottomTabBar.tsx` — scoped change.
+- `src/navigation/RootNavigator.tsx` — scoped change; shared with MZ-130, MZ-135, MZ-122-123.
+
+- `docs/change-release-ledger.md` — tracking current batch scope.
+
+### Impact / Dependencies
+
+- No database migration or updated native dependency. Backend and app components must deploy compatibly where both are selected. None has been deployed from this batch.
+
+### Validation
+
+- See the joint QA record; production and physical Huawei validation were not performed.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/navigation/AppBottomTabBar.test.tsx` — SHA-256: `9c66a16ae69495fc8257ceb3470bebac66a083d8ec37208d5738a6bd36647b0c`
+- `src/navigation/AppBottomTabBar.tsx` — SHA-256: `5ae05ed44699eb30a623e66c11fc9b0c2fe563d5af398fd632974bb25946e2e8`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `08c676036a4bc9753e5bbaeba37d71d068f3305b04987b1cc381279a1b190337`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `102c07da2a734e397a52d7716646209cb5075c2e065223c8eb6611438c022ec3`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `8237b547b864706091366ae28aecb6d28ae4bbb5c2bea01e8ca9e8516a8d6ea2`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `83154b70c91419df7cdfa4b9a73d3d0770934f36e81fa960e68ef8813886bf3a`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `8f57d53d03d49619cbda8cc088b59fba6318cbfa6abdb203babf05461d01c733`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `b51dc96928a0ba511f653d110ff5273c25788fe8715e0be9133c93c6a36ffc66`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `c7ab5841eb028ee5a05b6a6fc8f0ed205981cd273e428b52c882d72069e7e5f9`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `cf201409899952768e7a84707088c1771e4b9f5512d7bacdfcafd1d7fbe5e066`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `dade15e3323ee9141e8384898e8ca7cbfbd2a5f4ea7e4ea8067fbde48c6bd319`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `dd716097eefcd4538611a013fe58a1e881ea1bf908a8686efd0d7c674af8fe9c`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `ded7634881cde51201f534d0596dc0156d0b211d44137d318cea9162a68fac5f`
+- `src/navigation/RootNavigator.tsx` — SHA-256: `f64a734b8a6e143e8edb177ceb8486bc1ae015a45359feb6fc4b69b2a31d3fbf`
+
+## CRL-20261201-006 — MZ-130 同日换客通知准确对应订单
+
+- **Repository:** `mobile`
+- **Status:** in-progress; versioned in the selected release candidate only
+- **Updated:** 2026-12-01 UTC
+- **Board:** MZ-130
+- **Request:** User selected this exact unit for the joint 2026-12-01 MZ release batch, after processing MZ-127.
+- **Outcome:** 通知保留事件对应的实际任务和变更，不再跨订单借字段；与精确详情入口并存。
+
+### Implementation
+
+- Consolidate the scoped source and tests into the latest Dev base. Earlier local source evidence: CRL-20261129-001.
+- Reconciled shared routes and UI; unrelated prior candidates and external worker new intake remain excluded.
+
+### Files / Areas
+
+- `src/lib/noticePresentation.test.ts` — scoped change.
+- `src/lib/noticePresentation.ts` — scoped change.
+- `src/lib/noticeTaskTarget.test.ts` — scoped change.
+- `src/lib/noticeTaskTarget.ts` — scoped change.
+- `src/lib/noticesStore.ts` — scoped change.
+- `src/navigation/RootNavigator.tsx` — scoped change; shared with MZ-129, MZ-135, MZ-122-123.
+- `src/screens/notices/NoticeDetailScreen.tsx` — scoped change; shared with MZ-135.
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — scoped change.
+
+- `docs/change-release-ledger.md` — tracking current batch scope.
+
+### Impact / Dependencies
+
+- No database migration or updated native dependency. Backend and app components must deploy compatibly where both are selected. None has been deployed from this batch.
+
+### Validation
+
+- See the joint QA record; production and physical Huawei validation were not performed.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/lib/noticePresentation.test.ts` — SHA-256: `f5c395aabb8d9857c892bab2e90938b67cd128a0c9299323172cebd507c68067`
+- `src/lib/noticePresentation.ts` — SHA-256: `0dd0a7f9b44409a74928aeb23559b37e08a19af2abccfe7c85340b86c729e8d1`
+- `src/lib/noticePresentation.ts` — SHA-256: `980fba55a91a8278287de1b1caa075ddd8467db678f46cbff5c274cb8d955b8d`
+- `src/lib/noticePresentation.ts` — SHA-256: `da617b62262e0abcad5bb86238a6976be4d4c0536febcf1c34ac7e311a54ee6c`
+- `src/lib/noticePresentation.ts` — SHA-256: `fa7682c1c0506714c2179d423ec8b66652b921c80fd139c2b05c899070a5d48d`
+- `src/lib/noticeTaskTarget.test.ts` — SHA-256: `b80f007906b79a40905773deac36b773fda64b183eb6d9bb765b9b3ec6abb5f2`
+- `src/lib/noticeTaskTarget.ts` — SHA-256: `92b9c50fe5479cbfae2e229df9dda871555033cc59c99cf8afdb99f7fcf5d8f6`
+- `src/lib/noticesStore.ts` — SHA-256: `06547b5d61a97af99d595fb8693f9a4c50895069b447d35666b2c81fec569403`
+- `src/screens/notices/NoticeDetailScreen.tsx` — SHA-256: `304c53c594b96d46503d5c87703a934b2d6e75e7f30b6493985c7da4851d8e30`
+- `src/screens/notices/NoticeDetailScreen.tsx` — SHA-256: `5c5d774d2d7b6adc127faac2db4577b5f080a199b793a2bac04ea493189d57d8`
+- `src/screens/notices/NoticeDetailScreen.tsx` — SHA-256: `604d11155d914e672f1ca0d80a8d07a12cc0f755c87970aa9a82a7e3372f2948`
+- `src/screens/notices/NoticeDetailScreen.tsx` — SHA-256: `6f9256a433b45885c3f632027d50c8360635de3af256535369b9e2268f67804e`
+- `src/screens/notices/NoticeDetailScreen.tsx` — SHA-256: `cd82f13dd28b134c7e14807ae14b5556ea68fc02b98182968dd2e3e4c6edd0ce`
+- `src/screens/notices/NoticeDetailScreen.tsx` — SHA-256: `e9f8ee4f9bc0c41374c1892cb8149c9813ac72fe31a61a2cc808626fd9e2b67c`
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — SHA-256: `b729ad55fbed003dcab11b72539284354e92903057752f3387c11ffa4b233f3d`
+
+## CRL-20261201-007 — MZ-135 移动端按单查任务及返回列表
+
+- **Repository:** `mobile`
+- **Status:** in-progress; versioned in the selected release candidate only
+- **Updated:** 2026-12-01 UTC
+- **Board:** MZ-135
+- **Request:** User selected this exact unit for the joint 2026-12-01 MZ release batch, after processing MZ-127.
+- **Outcome:** 精确读取可见单条，保留列表状态；旧接口兼容仍保留 122/123 的指定日期查询。
+
+### Implementation
+
+- Consolidate the scoped source and tests into the latest Dev base. Earlier local source evidence: CRL-20261130-005.
+- Reconciled shared routes and UI; unrelated prior candidates and external worker new intake remain excluded.
+
+### Files / Areas
+
+- `docs/feature-regression-registry.md` — scoped change.
+- `src/lib/api.test.ts` — scoped change; shared with MZ-127, MZ-122-123.
+- `src/lib/api.ts` — scoped change; shared with MZ-127, MZ-122-123.
+- `src/lib/workTaskDetailPolicy.test.ts` — scoped change.
+- `src/lib/workTaskDetailPolicy.ts` — scoped change.
+- `src/navigation/RootNavigator.tsx` — scoped change; shared with MZ-129, MZ-130, MZ-122-123.
+- `src/screens/notices/NoticeDetailScreen.test.tsx` — scoped change.
+- `src/screens/notices/NoticeDetailScreen.tsx` — scoped change; shared with MZ-130.
+- `src/screens/tabs/TasksScreen.tsx` — scoped change; shared with MZ-127, MZ-122-123.
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — scoped change; shared with MZ-127, MZ-122-123.
+- `src/screens/tasks/TaskDetailScreen.tsx` — scoped change; shared with MZ-127, MZ-122-123.
+
+- `docs/change-release-ledger.md` — tracking current batch scope.
+
+### Impact / Dependencies
+
+- No database migration or updated native dependency. Backend and app components must deploy compatibly where both are selected. None has been deployed from this batch.
+
+### Validation
+
+- See the joint QA record; production and physical Huawei validation were not performed.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `docs/feature-regression-registry.md` — SHA-256: `6a18898ba4bfe305113436705f94b2afc0fdb6b011ffa10dbe354e4b0d5ec348`
+- `src/lib/api.test.ts` — SHA-256: `41ef73c1ed8f03534403be75abf4247f2604eee08fa9d4b1db9af9b1a0bb590e`
+- `src/lib/api.test.ts` — SHA-256: `79b0a7a7494679b1641aba707508b4968b8cbe0b5b4276f5ca16b39efcbdfccf`
+- `src/lib/api.ts` — SHA-256: `0131aae2c14907f613f7dd63b8d4a451d5dd5ad474a80eeb3d44fd8c879887c5`
+- `src/lib/api.ts` — SHA-256: `2fb5c38b2f740a3e16112ecd046e6ac1a4332a6175e07cec956091f0d29ae132`
+- `src/lib/api.ts` — SHA-256: `37e895f58eed2300745c0cb0a937d72f1976428ec45b569264a80142494d123f`
+- `src/lib/api.ts` — SHA-256: `3f890a7373bd656620fd67d30eb41d7d702235979e116b2c77bb899e668a3e08`
+- `src/lib/api.ts` — SHA-256: `78323ccf809c0593c1636d69d0334b935907ba550b487cc429a0f70be2823a41`
+- `src/lib/api.ts` — SHA-256: `85af85a54bb1478b8b61b99eb4a9c995ef7847e7ba07643bcccc097fc31e84f4`
+- `src/lib/api.ts` — SHA-256: `a48b3389f9dd67f30e11024148d1aaf78eeffbf49fb6397e11953d33fc0524ad`
+- `src/lib/api.ts` — SHA-256: `b73f8642dde8cf3f4d1774ee2fd7a9e220708ba70381c879af7314e17f29eab1`
+- `src/lib/api.ts` — SHA-256: `bb9f9e23b9bae00e3ff1a0f2cfee652bc911b60db06f689bdbcf8c5377f2ca42`
+- `src/lib/api.ts` — SHA-256: `dd07fccf7b22480fd27d7f77d32b383c8f7b3cce9ae6074c70b9f801286400d6`
+- `src/lib/api.ts` — SHA-256: `e69bcb37843ee4b654222bd7360ddd3b399632cc4943738473bf843fcee0c781`
+- `src/lib/workTaskDetailPolicy.test.ts` — SHA-256: `00bc1f224ecafefdd98a0c3dd6dbcc6c713f7932ebde2bb86ea09de8e941c3f3`
+- `src/lib/workTaskDetailPolicy.ts` — SHA-256: `3fc53a9b4eb4956460ec3bb3cedb6d091678b6a08f16cdab92327676c3e78800`
+- `src/screens/notices/NoticeDetailScreen.test.tsx` — SHA-256: `0a4c226bb9bbd4dbedbba87d5ca80d44bc190038911eafca695276eb5d7eea44`
+- `src/screens/notices/NoticeDetailScreen.test.tsx` — SHA-256: `223d0da6110b0b8e5d928418ce82b1dc53b910440ae0659542987ee602117da7`
+- `src/screens/notices/NoticeDetailScreen.test.tsx` — SHA-256: `cc6e158b40b4bbaf855c26c87501ec88f637ce2ea263a1137d06d47f2e12df26`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `204717ab3607951c4384519a0c89a3508ef862794907d2ef72189c099e57f947`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `300939ff0b9b01914e5d37f20454b5496b87121db8056ebd5bfb884ba685acae`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `3247e638ff05f930498eac7fa36e60b80cb0f7cbc72ce95010c2940d6f228fd0`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `5118655f8e4e8ae3a56412b236f5cad07d9e80d618a98247b533ca0c560374c8`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `620ddd9f6ae027d4668e2e924e61e7548d7b4bae2c2a970e19d5373b37d82c06`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `8ad517ffb8aedec608c2cd76d33785b15a0945acbf2ec0f31876a887dec7656c`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `92243ad00f189e1573a5e0f0c4aad642c4df08362f90544364caa5feaa11a5c0`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `9e6e5b644e384066a73a6639f607804f2b12a3d52823d7e70d48703ceae9bbb8`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `becad074ce9893188419e0177fa24ce4e79b4c2225a931840b113e0dcc9ad29e`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `cc06e1f98d24fe3c5e7f099a184523a5005f4e141fb27661daca5f459831a65a`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `ed903207af6d95764dc33167726d7fb6bf88174de17c2a0e613d10165b8b1df9`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `0ff54c65b9dfab19fb7abb8aea1ba153790c3c94cfe476721e5dc3e5f92d80b9`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `2d8ad15104098dd5f79124d9658fa81e410092e338bde77752afd3ae398fe941`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `44c412041e8577757a7bc520739c9476d5cf92243b53ec4264ad0b72bbc46e25`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `76b712011aba63d22d2bc9d02e49c302d680929cf4a848bfea71a0b17d83633b`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `7c46da22abd4a2dc6bd7d80e26c404ee3141ecfc3cd7eb2126d0074cd3092592`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `836c1ae3d536ddd76e72f02b2ebc2f1cf30aaa86cf93fb5c76dbbe204830973c`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `a7c2938fa0370cdfbcd5f159d83fc379e06e87c4da35c9ef1127ed8c85426bb6`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `b5739f7f20cb23ec54d89a2ad89cafa428a50a52db1987b5d53bb25696345099`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `c389f0938a5e23b1c33f6f384e7a9f31d5325af8202335f83582ee424df9c6ee`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `c9d30fd5cfc3dee828e892766ee1f5414538d5abc9387401cda81341a39336ed`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `deb421f11c1ed21a771fb36cf575434d4f7337b85ad2ba374ed1de21472cde63`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `e0ae3f15c1304af1586c0c4ca1fb956feb1487b9d1893ba73e6587fc18b0096d`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `e965e44e05a02b835970382d96f9162aa004cf49f024848732f90e74d2c15655`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `ed9ac071f9d123ea944ad8a030614dad9f57c12925151f3c6d9bbd8b233b8c83`
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — SHA-256: `fbbec97e64f706374b9cbc48447c5ff8bca05fa7ca382ab9b3e6c05ef0d47b3c`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `0807092a4242f1548f0f58a71f052beec50c58c6f3b7d25d214d44d4aa189849`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `0abf9e46b28ffc73ab5b55f07283a4cb37b0add1aee1b83021df35ce09780184`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `100fb8d9808402816b6cd872cd5a818f2a7ac0647c4f729177669b1e1d1269c7`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `208dc264ec8ab3a42ca4d8425e104998f60b0e7abfae4b736c6fbb267c142faa`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `23e337ef7acac0192372ee855395728c8336ac166e12d747515e8c9d73c471bc`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `2713af3f3c09992cff202b74e11c59c34957c9d20fba0deceed2f1b2fad82dd1`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `2cb891a1d55ac609b07a36be03adb24670fe794904a1ad377d44d4b51059ece0`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `34f2ebec42fbf57d0a2ad42c46661d1d3deb63e2de37df9b997a31262105bb68`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `37198f51e8939098a1c32bd7b8e3798cb49cfe1f69e6c564d69289a55a39cc26`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `3806b46ff5349e8e31bd3b0ed9f967fdd68fedceef3a1f96de54a4b96da6dca8`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `38ec98d7e797e3a49fa0d524f86a7ebf2c976d050fcf487763b1052a19b1f221`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `3f133ae190c745c0de205eeb623e8beb31678e82272de9f4af72043d62751e3d`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `3fc712fcfe8663cbac848998ff50c794ae9db69976940c999d19dc627a4bfb3b`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `449754cb1a43dae0c6057e26c6f4e797760925e7ccf000fa95bcfb29ec577fe2`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `4b6a5c37ec70da5e3eb1171f0545fd255ea61d4516f8dd19809b4cc3ca4ad21d`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `4ba1cee31f8054508f2782952752c5ee9393137aca0b29f1c279cf8cb6a8c752`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `518dc05e83638e4d1172a8e27052ac6bd93b0df4a018a0059974d24d3cf2f718`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `5bcb29db4ac9cec6f2fe42b1523c13dece178a547f15550fcc73f3763b2eedc5`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `5c2a3b07500d192f83ce523702ba1535fbaa881a35ac3bdc1022ebb956f46b76`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `5ccc80eb30cf4b1daabc3a884d23a9451fe64e779433e93b4c2c31ffcc04c153`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `5f01821eedc408dd7c732e0f5fc762bd80d02a6be34ab6ba51652a65df611b01`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `61a6e62a624ddeff1e801e36b9f1fae5e050b41332eee5a523e1c4127da97fa2`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `63f29b4094e96fb99585b8a77821679f06fe5ede5e83f3f4f1e4d54c86f0d880`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `641cae8bf89f14108318a3f19d1bec5e80c08dea04046a7cb7bd48b352fc1e54`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `65886f00f80576b17d44d3941640e321b06be9bd2e2ef85809948fa733c37414`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `6ad337f7737d36210055c188a972bafa4fc2edcee2a632218ae2c0fac0155f57`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `6b1defeec76b96803767c3c88b42ee5c7b5b3c3cb11f35cdf2453b708bc914c5`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `6c06fa579c20fdd129683f54ea134ec53121ee70413db9aaf771f09c4a893a51`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `6ca0dc1eda05e87e7152af71fe8f5546b70300ae6b7f3322d1b52a8191ba5204`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `722a5f81be2c08a8514da073423cd9a5cf10b419335c8028104c6ef19f108648`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `73a4e1d38bb86b4d8f43ec166449c6d6d43c7f95c2f3bcc2dcbfaff3bbb56435`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `7807ad7683029e4e440565f4b7b583ac1563a57f5eb8f0e5816fd6fa4eb38a9a`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `7ea0013841b81d2f33984f2cb33c2442a2b2bc3bd63eff33908b6b161894ade2`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `898eb1b5bf309bd776589035b845755f5ff798cad65ccd09964f0d41d2ee04c6`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `8a216ad0a52bcf983a2f90b074b8e444d5c11029f9b9a911bbfb64686ee2586b`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `8a504c0246a8b37685f75a91abbfa45d93c3a3c139f4a20b8b2da6f9ff41a20f`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `8ad66c422d3dd5adb543b93688fc0808c8819999c88f6ff146d99dddc8ca47a6`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `8c17286752354f61db128f34f911472db19df140ec312cc21feb6f5fd8b4cf88`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `8d9f64a571293f937a6f63eb2a95804178b7c50e322d93e458ba50e7da4210e7`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `9185a57c3b6c97a3acf5c82dde4f7d99d659ed5a63242314ad735831f1bb69b1`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `98818f9d3d5db67ec47d86e39934b72f0fad1dee1cb10dc24d311295670d4cbe`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `9e9431871dbb8179ccc18cc95bb064cb73839683c06bcbf337c496abbf783e59`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `a0f37dd33d830a37bd746322fafe3b830c132b1c793dfd556c42cac590740033`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `a3e6d7a95414d1916c78b6c4db6728272d5043db3f371d5036cee76ef93b9408`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `a8b8419d3e177b1e2cb9bdda6b3eafea6a46c43c40efb1c1487c2ed575549b1f`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `a92ad76106d431b81fad916238fd7558f906b07c3cb7fa7457d0a233bb24e4ca`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `ac5d09c89e1957daca56520ae9edf7e145e1fc04b0e80720bed8f7cbf0e68780`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `b733e3f2a0311a75aa11b5b89ba521ad0e169c4cb74cb18814a7d68a55df2ea4`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `bf40839ac5e17600adb14bcaf9b9ec3396d1f99a88985974ee2f0300268366e7`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `c6adc9a7683ea081ee565226f18fffe61727f70927aea7862eb9624777b8e2d4`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `cb05b3ccdd0b21286259d1d7a2fb857ac4802a1d86b85aaa85127144654a1a1e`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `cfd08b85d3ee9c3b06da7bf3392fcb9e3558d8b2c8c0ab5796800a04c20fff65`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `cfec9fcc233daf143d2892d5c41dfd28947f5d1fb6e480024cec62d7285c8a98`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `d1b52702f92024b2b06ca2e22d56c25ce365e78adfe61e5fd42baa40de8bc513`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `d325edbffcc206d5aa250aba57eba473305d7d69e1cc839456ff836e752aec12`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `dd4e54c201fe7d9ddff01001fe822b80a29917db2eba86ca7302db1397da98c2`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `de73723ab254ff42cae68a781f429704518ebb3d434cfddf4ccd071680e5061f`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `e04810261c0c830e2f1fe2a63f8d0e78e619168e22bb6d2d1410dc986a23b28c`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `e2732a910f8c2d8ee4ace40f448caf1305d09ac5f121f5d92271f71b49efffdc`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `f06d62fed6e89726af168a9c204efb9d5a55f63916a7d93e4083cf84fd9f5c13`
+- `src/screens/tasks/TaskDetailScreen.tsx` — SHA-256: `f2f80212a9eabad4b64cb8051c9377e32769c0cf2ed41da8e69d9a54f46e72c4`
+
+## CRL-20261201-008 — MZ-127 现场登记与深清权限预检
+
+- **Repository:** `mobile`
+- **Status:** in-progress; versioned in the selected release candidate only
+- **Updated:** 2026-12-01 UTC
+- **Board:** MZ-127
+- **Request:** User selected this exact unit for the joint 2026-12-01 MZ release batch, after processing MZ-127.
+- **Outcome:** 现场人员在明确范围处理本人完工、维修和日用品；深清提交前预检、断线重试保留原记录及审核状态。未核实会话拒绝。
+
+### Implementation
+
+- Consolidate the scoped source and tests into the latest Dev base. Earlier local source evidence: CRL-20261124-001 / CRL-20261124-002.
+- Reconciled shared routes and UI; unrelated prior candidates and external worker new intake remain excluded.
+
+### Files / Areas
+
+- `src/lib/api.test.ts` — scoped change; shared with MZ-135, MZ-122-123.
+- `src/lib/api.ts` — scoped change; shared with MZ-135, MZ-122-123.
+- `src/lib/fieldMaintenanceCompletion.test.ts` — scoped change.
+- `src/lib/fieldMaintenanceCompletion.ts` — scoped change.
+- `src/lib/inspectionPanelFeedbackDraft.ts` — scoped change.
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — scoped change.
+- `src/lib/inspectionPanelSubmitQueue.ts` — scoped change.
+- `src/screens/tabs/TasksScreen.tsx` — scoped change; shared with MZ-135, MZ-122-123.
+- `src/screens/tasks/FeedbackFormScreen.test.tsx` — scoped change.
+- `src/screens/tasks/FeedbackFormScreen.tsx` — scoped change.
+- `src/screens/tasks/FieldReplenishmentCard.test.tsx` — scoped change.
+- `src/screens/tasks/FieldReplenishmentCard.tsx` — scoped change.
+- `src/screens/tasks/InspectionPanelScreen.tsx` — scoped change.
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — scoped change; shared with MZ-135, MZ-122-123.
+- `src/screens/tasks/TaskDetailScreen.tsx` — scoped change; shared with MZ-135, MZ-122-123.
+
+- `docs/change-release-ledger.md` — tracking current batch scope.
+
+### Impact / Dependencies
+
+- No database migration or updated native dependency. Backend and app components must deploy compatibly where both are selected. None has been deployed from this batch.
+
+### Validation
+
+- See the joint QA record; production and physical Huawei validation were not performed.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/lib/fieldMaintenanceCompletion.test.ts` — SHA-256: `e0d6bc6b2af245c5d4fb96cdc7e07e41601689364bc163cdef9d48759a77857d`
+- `src/lib/fieldMaintenanceCompletion.ts` — SHA-256: `5dc08e3e310996ff722321b093f782b2c61fa27e76a4c5a77422d85b5860e832`
+- `src/lib/inspectionPanelFeedbackDraft.ts` — SHA-256: `204f686bcdcba4d35ca129ec2880785f199a4fa9f6a6a1c436bf76dc1268e7c1`
+- `src/lib/inspectionPanelFeedbackDraft.ts` — SHA-256: `bfc814ddc6ebb77f61fd65200bf0cc23cae574d2d587883f9e16470a69a8de32`
+- `src/lib/inspectionPanelFeedbackDraft.ts` — SHA-256: `dd8b2281e8f26eb725e7875fbee097e55ecbad0741467b8df32149719dd68e91`
+- `src/lib/inspectionPanelFeedbackDraft.ts` — SHA-256: `f2350d5e9e8c5c16348da6fc2ce39dd86207e49271254d271576e62c3e19cd30`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `0fbd2b0bdd8c1c81f93bc08034e9e7e16d0bde47a914f6206e99d225f0a2acc4`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `1a8c357ab0091fb90abb31064d9de60fb82238dc8aee561993f73dd3aa07ffaa`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `2b15b636ff855b031a95a34ea0be3c18b73eb8d336a804cfde758270a9712e8a`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `43f74edf436eefc97fbb3b72221fee08b745d2c7f609fbeac67ad4f6db27eb55`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `46ededd9fff50be0f07db8f18345c3631b45da63e2b914ecc72e794be7a6eca3`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `799428b18676683146671688081bd2ed975b09315f9b9cf4d549b8d5a3681fd0`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `a57d8be9b58a9ad07b94d1f8e6fd20761d063dffa7d6a0ab2800309690b43fde`
+- `src/lib/inspectionPanelSubmitQueue.test.ts` — SHA-256: `b665c154f4579d3aaeed3eae7304d311b44cdeeb107454175b464253bc0b2f48`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `06931be0ec947962abb7b66b5b44d9e12853bb0337a21944efc3665b85bc8de9`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `1c5189ac17ffdf2bc71d2c1d5fe787df2da5b393b86c3908fe6eacc0184013c5`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `269212b1dd8b5b4b38547510385ab7e1b49ab850d0b6b0605e5f75f95e910329`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `3e8850ae541fc47c34752e88a72f90d1894700562c1208d485be88ec86ebf630`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `59b2a96b6c4c97ccf3528aa63c81dcfa0c3a2fc0ef47f873a28ff164ef7fbbdc`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `5faca787deaa1d2f41b99e4b8c99d4cf6b48ff8eca55054c7ba6257d6171cf20`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `638d17e9ae3bbea9db1dc8491714c5faee117d0e9426a90e8770bcd921cdfb2c`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `90f81cf01879f40e5ff7377cfc95f3f22511024718dfa31e9f56b2accfb4e751`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `988953814708e76035a08fc52539e496fcb6374b8b70bb3a426416e539ff8aec`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `a0b1c8a5f4d7d17f98e07758b7728a5b858ec6d077889206fb0c25b6770cbbf5`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `a5ae45444d7952e4dc44cc4be5d5a0231c16e8d33b0dc0a0e90cd698f2220037`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `b7c59599d6ead963f27a2c74584d967e609265b4e27106edf24d2d9400d7a56f`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `b831c451bf9c32e3616c3424c2673b3731607f24efd42f1c5064d2c27ad1be5d`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `b8465ab5ce1b17a09c7eaaf677407bcb9d88f13cac0843fda7698184a8f755c6`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `bf54b732a12cad1ce8d0ac2bb657c32a6290885a3ed86b9464f546e8228c4ce0`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `d6bb02a76b7e6e3286597a947bebb9e36208695c69469adfb3f303e3dbe57484`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `e4f6c4436bddb72acbb2e55acbf3f776a489e3f96ff6960be312cb7491d271c0`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `ebbff775941085f0d22686b996debafdefcf60feb897de69d46ecd0f30280cc0`
+- `src/screens/tasks/FeedbackFormScreen.test.tsx` — SHA-256: `50ed7f0d61c2ea13a8d22ab7ba29791ff131b7aa7cf0416991ec8b636f228b51`
+- `src/screens/tasks/FeedbackFormScreen.test.tsx` — SHA-256: `657c25589dc8a5e1a10365f56daf5f172553dce86efb62352cbe7c6156c0e494`
+- `src/screens/tasks/FeedbackFormScreen.test.tsx` — SHA-256: `a8e9f187273d0183920b4765fef30ec0569e23273458c06d8f2eaa1ce11c8195`
+- `src/screens/tasks/FeedbackFormScreen.test.tsx` — SHA-256: `df77d894f390d2d0ccd3c51af2b93bb0fc3c589344ae9c81985551d0cf2488f5`
+- `src/screens/tasks/FeedbackFormScreen.test.tsx` — SHA-256: `e90d75ce21bfbd5cc7dd68ac67b7f37b55fe0ae53134fc2eeac87bd93da7a774`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `0c654cd4282c71d57acd7d4fe60505510e9c0f76cb15f8d18c803bb8ca86d921`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `0d798a78427758cc0748ef3a0865fce2928043f1cd89c1f9e747c46893b9e64c`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `13da8e5805b8cc63ee8cadf123b413053b494a439e4695df7891560c9f99c32a`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `1caecc47fc7117d43762c573b48b52d724852818947d6a2c35e97c28504fb468`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `2683f09060bc6ab10ae44cfbbefbec2a9043d1c4d18fe82a29705a0378f819d5`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `270480e71138eb164e6d5fca493103c18659ecccef5fc6a6b9dd31703ac45ef5`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `30ac9cf76f13c244e261849e02b43489bd24b08f0e142dcfbf1e440d57d6529d`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `37dc39e33f6b476dd510a1521951c5cb2dc810568cf6826f47b7ca38de01eac4`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `3c0df245fd5e94fefe1dd7ab57edcd6e2be4449a3018a981d9e3be7d5eb75bc1`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `40ed5cc1b3c7a1b11aa611e835487979486eeaa747e93728586ace6c6bfd4d45`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `4447a798696915ce65839655370c0b029087be19e4a607e56a07a2de3e35d5ab`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `49672a2f60406e15556ae452dad8b3e5649ca29cc1a28a544ae4237b843b6266`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `49ec8f35e3bdbb7f5f6ced88af338426f69b4a4687d6c966e922ab79f52d1a11`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `4df2ef4947f94cbde9152fee74b532826b557a4efd681c581efe0a593ddd88b9`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `650b231bade1c41d3022155c1b3b8bffbdc48678df86b093993c80073a0d14d3`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `6a798f83358188beeee57e02313e00b0e79ef93fd37b1f3682ecaa262eb22c43`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `7845ad4c323665103b4350deea2eac31136cd5a8e196fadb65c17d0db3cd6cf4`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `7df611fc70c68532fdba296fc6bb0b24c1032342d675bff6e1a77a83d2adf369`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `951a41b5d52f721b839f811cfdb6b076beafc6ff8c652a79b0db37d7c705e8d1`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `981c4d3f3d8dcd2ab39e4e4ae3636738d78112189783031bdfff70b6f1426695`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `b0678a722e2ebfd0b5a93bd9f0bd1be7e860c8f2737c46a6245d4695db2a6977`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `b3a84f97a69db048ad96a1a667607c6e42d8deaeedc3521bc27655e4976c72ea`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `b5570382ecb85a3946a4d769f9080812e9022c7dd910687b572b526fc3798617`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `b874534cf674aa71aa906366e2573127d7b24bb705a9ab6c31a51068b7aefe1b`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `bc47635d75dbb45728072660a68df99893472d980a76ed326a7035559214d914`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `bfcd29594b6054332c3e3a9500626010e95fa428f89131e4e1b7666e4af79bb9`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `d1d631fcf1fa5fb9764a076771e420bf873ce15f454ad6bc9b8536a41e4edf44`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `d99c390e669d7150906f47ef43d2c760dd54beeb2edd382a00cb3558fa19947d`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `dce8dcc64db2c029ac669352b272c49ad644a4d34b0982f6087757d715e68354`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `e54ae1c5e7d682c83e7059fe1a99e6fd4fceab1a717fc2b8a9dbe5e7f7c6afd1`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `ecca890a502e701260ecf916c38d948fa94714e5e9bc16076cebb7950bf44e41`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `eff28a84612ca1c7ba976c096a60cf32f061d84796fba76223b4de1709b0d708`
+- `src/screens/tasks/FeedbackFormScreen.tsx` — SHA-256: `f57d2f7471557864b5891fb081135fef62ddab5abbd42564439faacd51516c7c`
+- `src/screens/tasks/FieldReplenishmentCard.test.tsx` — SHA-256: `b1afc69038aea51e6a051ea8d1a5cee804cbcee3e5f3c7ce3d48c895d98f77da`
+- `src/screens/tasks/FieldReplenishmentCard.tsx` — SHA-256: `5373087c65b360527b490f2cc2eda5c4d97631dcddca9846ad22f7f6d9a89e54`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `419be69506f33b38b9f2cd85b9b041e5c30701ee08d56dff814edcc2d8ad2113`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `47bfd30f09c8df981fb644a24dc32262278c211578063c8901f5bcb903980f82`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `66de3608373b5086cf54649e4d385c3d8501cfc66a4dcb04cfcf1100f39f7c80`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `6ea49742dd591f6b1dd98e0355978f57cc17715216ac521720e219058626bb73`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `c96820e4a74fddead01cc5419fcfd1741beb93bb2c8bbf8df4b7d4f21c71bb8c`
+
+## CRL-20261201-009 — MZ-122-123 维修详情、同址填报和更正
+
+- **Repository:** `mobile`
+- **Status:** in-progress; versioned in the selected release candidate only
+- **Updated:** 2026-12-01 UTC
+- **Board:** MZ-122-123
+- **Request:** User selected this exact unit for the joint 2026-12-01 MZ release batch, after processing MZ-127.
+- **Outcome:** 原单回顾、更正和补充；新增的内部维修／深清分别登记。已有外部维修详情保留，外部新增原型严格排除。
+
+### Implementation
+
+- Consolidate the scoped source and tests into the latest Dev base. Earlier local source evidence: CRL-20261201-003.
+- Reconciled shared routes and UI; unrelated prior candidates and external worker new intake remain excluded.
+
+### Files / Areas
+
+- `src/lib/api.test.ts` — scoped change; shared with MZ-135, MZ-127.
+- `src/lib/api.ts` — scoped change; shared with MZ-135, MZ-127.
+- `src/lib/trustedCameraCapture.test.ts` — scoped change.
+- `src/lib/trustedCameraCapture.ts` — scoped change.
+- `src/lib/workerCorrectionDraft.ts` — scoped change.
+- `src/navigation/RootNavigator.tsx` — scoped change; shared with MZ-129, MZ-130, MZ-135.
+- `src/screens/tabs/TasksScreen.test.tsx` — scoped change.
+- `src/screens/tabs/TasksScreen.tsx` — scoped change; shared with MZ-135, MZ-127.
+- `src/screens/tasks/RepairBeforeGallery.test.tsx` — scoped change.
+- `src/screens/tasks/RepairBeforeGallery.tsx` — scoped change.
+- `src/screens/tasks/RepairPhotoSourceButtons.tsx` — scoped change.
+- `src/screens/tasks/TaskDetailScreen.test.tsx` — scoped change; shared with MZ-135, MZ-127.
+- `src/screens/tasks/TaskDetailScreen.tsx` — scoped change; shared with MZ-135, MZ-127.
+- `src/screens/tasks/WorkerCorrectionCard.test.tsx` — scoped change.
+- `src/screens/tasks/WorkerCorrectionCard.tsx` — scoped change.
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.test.tsx` — scoped change.
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — scoped change.
+- `src/screens/tasks/WorkerIntakeFormHeader.tsx` — scoped change.
+- `src/screens/tasks/WorkerIntakeIssueSupplement.tsx` — scoped change.
+- `src/screens/tasks/WorkerIntakeOriginalIssue.tsx` — scoped change.
+- `src/screens/tasks/WorkerVisitContextCard.test.tsx` — scoped change.
+- `src/screens/tasks/WorkerVisitContextCard.tsx` — scoped change.
+
+- `docs/change-release-ledger.md` — tracking current batch scope.
+
+### Impact / Dependencies
+
+- No database migration or updated native dependency. Backend and app components must deploy compatibly where both are selected. None has been deployed from this batch.
+
+### Validation
+
+- See the joint QA record; production and physical Huawei validation were not performed.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none
+- `src/lib/trustedCameraCapture.test.ts` — SHA-256: `c83db77c7570dc48edeaa038e2f17bb56c28c5062217677a020ca867add47bad`
+- `src/lib/trustedCameraCapture.ts` — SHA-256: `bd4971d217ef741cf322c249141e4e0bc690c561ef4adf64097d0a85dfde4869`
+- `src/lib/workerCorrectionDraft.ts` — SHA-256: `8b1a95f2183cb27b0ea9ce71bdccefe65a73c4b533c6abba32b554ed6a2f644c`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `75d402c43dd6d8fa2762e8898b64a9c5af749f865feb6bbd4ed07db288b1fc6b`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `8bfe6d9dfb5ca987a2d89a91edcab1e4d1f3c14236f81b246b70c6f1fe3ab938`
+- `src/screens/tasks/RepairBeforeGallery.test.tsx` — SHA-256: `7ead4fba8fefec8f570ce36bbf249471ad9d404c27b7b3184034a3363deee41b`
+- `src/screens/tasks/RepairBeforeGallery.tsx` — SHA-256: `d097e28c5000886d4c3e0669417015a97d6fb6c6158eda3e3d31ecbc72ce762f`
+- `src/screens/tasks/RepairPhotoSourceButtons.tsx` — SHA-256: `636ffd7f0bf74ef0fc9211f87e00e280c10cdcb7cd9ca7256f12251aad44ef72`
+- `src/screens/tasks/WorkerCorrectionCard.test.tsx` — SHA-256: `38e2241eea94eb12cbb4fce2ea90b79e4ceb0a2aea493c2b72af0296b3432d21`
+- `src/screens/tasks/WorkerCorrectionCard.tsx` — SHA-256: `50f3b64b2f04a565fc459004e4c47c0f9f709140b5ef4534d9e0663b71866752`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.test.tsx` — SHA-256: `c7736255aca86ebe286a380047abe40f176606d3f493f2f6bf6637561f769694`
+- `src/screens/tasks/WorkerDeepCleanIntakeCard.tsx` — SHA-256: `dc8289af0feeef8ee57d88857beaa6f27d10db039b57b4f31a7945a933fd500c`
+- `src/screens/tasks/WorkerIntakeFormHeader.tsx` — SHA-256: `8a17aaa43a5dc9d67a68f78c2c5d74ce6ec005ff2fb9e57ba68612586630e9c0`
+- `src/screens/tasks/WorkerIntakeIssueSupplement.tsx` — SHA-256: `413ff7f2f9f23845a8d5bf70d9909b86d0e823259f01288e955a9351ab35f681`
+- `src/screens/tasks/WorkerIntakeOriginalIssue.tsx` — SHA-256: `3a5779c728171bb02f02199513a51583535a1dc794ef837d3b162a1ccafca176`
+- `src/screens/tasks/WorkerVisitContextCard.test.tsx` — SHA-256: `b0e7cbb38abc8e9952b6a86d1b3128361de5a6dc3a24d2de64aed91adccd41e3`
+- `src/screens/tasks/WorkerVisitContextCard.tsx` — SHA-256: `fb8c7f9e627db65ebf6f785da0db0d086b7bdab9df47978d069b3ab805038f23`
+
+
 ## CRL-20261116-002 — MZ-119 complete manager inspection photo categories
 - **Repository:** `mobile`
 - **Status:** ready
