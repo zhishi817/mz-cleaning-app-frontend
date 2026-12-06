@@ -116,13 +116,13 @@
 - Branch: `codex/mz-selected-143-150-dec06-mobile`
 - Base: `origin/Dev@68f3b9816658219af53b8dc53efce2fd096f2642`; fetched at 2026-12-06T09:18:01Z.
 - Candidate patch SHA-256: `60d54b9a66c94df89a852365fef6209a7c69e7e620fed3ae92b041bcd27965ff`; staged source and tests excluding ledger metadata.
-- Commit SHA: not committed.
+- Commit SHA: `e5aebce9df06655a08da30be298424091a4c6d27`; reviewed content commit; only this ledger receipt follows.
 - Dependencies: none
 - Paired deployment: MZ-150 requires `root/CRL-20261205-002@dd74abb47e2a0c0ea73133cb3dc624a46d693867` before functional rollout; absent nickname field is backward-compatible. MZ-149 is App only. No merge, deploy, OTA or production DB approval.
 - Required validation: `PASS`; exact integrated npm run check:ci passed on macOS arm64 Node 26.8.1: ledger harness 57/57, ledger 7/7, TypeScript, lint warnings only, button audit, fast Jest 8/167 and full Jest 101/1192. Focused Notices/NoticeDetail/Contacts Jest 3/48, including manual recent refresh and history-free ordinary refresh. Native, simulator, physical devices, weak network, rollout and production: not run.
 - Shared-hunk review: `PASS`; source paths do not overlap; all 33 hunks bound to selected CRLs. Seven paths include this ledger.
 - Generated-file review: `PASS`; source, tests and ledger only; no configuration, dependency, DB or native artifact.
-- Technical state: `verified`; staged exact scoped source and tests.
+- Technical state: `committed`; reviewed exact scoped source and tests committed locally.
 - User authorization: `selected-for-commit`; user selected MZ-149/150 App scope and explicitly requested commit, push and PR to Dev; push is a separate gated action.
 - Independent review: `GO` for local commit; independently reproduced exact fingerprint 60d54b9a66c94df89a852365fef6209a7c69e7e620fed3ae92b041bcd27965ff and 33/33 selected hunks; no P0/P1; active-search refresh P2 resolved. Final full CI passed.
 - Action conclusion: `GO`; blockers: none for local commit. No push, PR, merge, deployment, OTA or production data change.
