@@ -2992,6 +2992,7 @@ export async function listUsers(token: string) {
   if (!res.ok) throw new Error(await parseErrorMessage(res))
   return (await parseJsonOrThrow(res)) as Array<{
     id: string
+    contact_nickname?: string | null
     username: string
     role: string
     phone_au?: string | null

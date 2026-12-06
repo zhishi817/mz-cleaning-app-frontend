@@ -25,7 +25,6 @@ import {
   listCompanySecretsForApp,
   listCustomerServiceManualsForApp,
   listWarehouseGuidesForApp,
-  listWorkTasks,
   markInboxNotificationsRead,
   type CompanyAnnouncement,
   type CompanyContentCategory,
@@ -38,6 +37,7 @@ import {
 } from '../../lib/api'
 import type { NoticesStackParamList } from '../../navigation/RootNavigator'
 import { newCodeForDisplay, oldCodeForDisplay } from '../../lib/turnoverDisplay'
+import { useNoticeTaskHistory } from './useNoticeTaskHistory'
 
 type Props = NativeStackScreenProps<NoticesStackParamList, 'NoticesList'>
 
@@ -76,7 +76,7 @@ type CompanyContentCache = {
 }
 
 const COMPANY_CONTENT_CACHE_KEY = 'mzstay.notices.company-content.v1'
-const HISTORY_SEARCH_WINDOWS = [3, 6, 12] as const
+const HISTORY_VISIBLE_STEP = 12
 const PASSWORD_KIND_LABELS: Record<string, string> = {
   office: '办公室密码',
   mailbox: '信箱密码',
@@ -287,7 +287,7 @@ export default function NoticesScreen(props: Props) {
   const [query, setQuery] = useState('')
   const [secrets, setSecrets] = useState<CompanyOfflinePassword[]>([])
   const [secretsAvailable, setSecretsAvailable] = useState(false)
-  const [historyTasks, setHistoryTasks] = useState<WorkTask[]>([])
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(HISTORY_VISIBLE_STEP)
   const [announcements, setAnnouncements] = useState<CompanyAnnouncement[]>([])
   const [announcementIndex, setAnnouncementIndex] = useState(0)
   const [companyDocs, setCompanyDocs] = useState<CompanyDocument[]>([])
@@ -296,11 +296,17 @@ export default function NoticesScreen(props: Props) {
   const [cursor, setCursor] = useState<string | null>(null)
   const [hasMoreRemote, setHasMoreRemote] = useState(true)
   const [companyContentHydrated, setCompanyContentHydrated] = useState(false)
-  const [historyWindowIndex, setHistoryWindowIndex] = useState(0)
-  const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
   const companyContentLoadedRef = useRef(false)
-  const historyLoadedWindowIndexRef = useRef(-1)
-  const canSearchAllTaskHistory = isTaskManagerUser(user)
+  const hasQuery = !!query.trim()
+  const taskHistory = useNoticeTaskHistory({
+    token,
+    userId: String(user?.id || ''),
+    roleScope: JSON.stringify([user?.role, roleNamesOf(user).sort(), [...(user?.permissions || [])].sort()]),
+    view: isTaskManagerUser(user) ? 'all' : 'mine',
+    enabled: isFocused && hasQuery,
+    searchText: query.trim(),
+  })
+  const historyTasks = taskHistory.tasks
   const currentGuideRole = useMemo(() => currentGuideRoleOf(user), [user])
   const preferredGuideRole = useMemo(() => preferredGuideRoleOf(user), [user])
   const visibleCompanyDocs = useMemo(() => filterCompanyDocsForCurrentRole(companyDocs, currentGuideRole), [companyDocs, currentGuideRole])
@@ -414,27 +420,6 @@ export default function NoticesScreen(props: Props) {
     setCompanyContentHydrated(true)
   }
 
-  async function loadHistoryTasks(options?: { force?: boolean; windowIndex?: number }) {
-    if (!token || !user?.id) return
-    const targetIndex = Math.max(0, Math.min(HISTORY_SEARCH_WINDOWS.length - 1, Number(options?.windowIndex ?? historyWindowIndex) || 0))
-    if (!options?.force && historyLoadedWindowIndexRef.current >= targetIndex) return
-    const pad2 = (n: number) => String(n).padStart(2, '0')
-    const ymd = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-    const now = new Date()
-    const from = new Date(now)
-    from.setMonth(from.getMonth() - HISTORY_SEARCH_WINDOWS[targetIndex])
-    const to = new Date(now)
-    to.setDate(to.getDate() + 60)
-    const rows = await listWorkTasks(token, {
-      date_from: ymd(from),
-      date_to: ymd(to),
-      view: canSearchAllTaskHistory ? 'all' : 'mine',
-    })
-    setHistoryTasks(Array.isArray(rows) ? rows : [])
-    historyLoadedWindowIndexRef.current = targetIndex
-    setHistoryWindowIndex(targetIndex)
-  }
-
   useEffect(() => {
     let cancelled = false
     ;(async () => {
@@ -450,23 +435,6 @@ export default function NoticesScreen(props: Props) {
       cancelled = true
     }
   }, [isFocused, token])
-
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      if (!isFocused) return
-      if (!token) return
-      if (!user?.id) return
-      try {
-        await loadHistoryTasks()
-      } catch {
-        if (!cancelled) return
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [isFocused, token, user?.id, canSearchAllTaskHistory, historyWindowIndex])
 
   useEffect(() => {
     ;(async () => {
@@ -492,8 +460,9 @@ export default function NoticesScreen(props: Props) {
   async function onRefresh() {
     try {
       setRefreshing(true)
+      const refreshHistory = hasQuery ? taskHistory.load('refresh') : null
       await refreshNotices()
-      await Promise.allSettled([syncInbox(true), loadCompanyContent({ force: true }), loadHistoryTasks({ force: true })])
+      await Promise.allSettled([syncInbox(true), loadCompanyContent({ force: true }), refreshHistory])
     } finally {
       setRefreshing(false)
     }
@@ -507,17 +476,6 @@ export default function NoticesScreen(props: Props) {
       await syncInbox(false)
     } finally {
       setLoadingMore(false)
-    }
-  }
-
-  async function onExpandHistorySearch() {
-    if (!token || historyLoadingMore) return
-    if (historyWindowIndex >= HISTORY_SEARCH_WINDOWS.length - 1) return
-    try {
-      setHistoryLoadingMore(true)
-      await loadHistoryTasks({ force: true, windowIndex: historyWindowIndex + 1 })
-    } finally {
-      setHistoryLoadingMore(false)
     }
   }
 
@@ -624,7 +582,6 @@ export default function NoticesScreen(props: Props) {
         taskKind: String(it.task_kind || ''),
         taskSourceType: String(it.source_type || ''),
       })
-      if (taskResults.length >= 12) break
     }
 
     for (const announcement of announcements) {
@@ -697,12 +654,12 @@ export default function NoticesScreen(props: Props) {
     return [
       { key: 'property', title: '房源信息', emptyText: '没有匹配的房源信息，可试试房号、地址、Wi-Fi 或入住指南。', items: propertyResults },
       ...(secretsAvailable || secretResults.length ? [{ key: 'secret' as const, title: '线下密码', emptyText: '没有匹配的线下密码。', items: secretResults }] : []),
-      { key: 'task', title: '历史任务', emptyText: `最近 ${HISTORY_SEARCH_WINDOWS[historyWindowIndex]} 个月内没有匹配的历史任务。`, items: taskResults },
+      { key: 'task', title: '历史任务', emptyText: '已查询的日期内没有匹配任务。', items: taskResults },
       { key: 'announcement', title: '公司公告', emptyText: '没有匹配的公司公告。', items: announcementResults },
       { key: 'company_doc', title: '公司文档', emptyText: '没有匹配的公司文档。', items: companyDocResults },
       { key: 'warehouse_guide', title: '仓库指南', emptyText: '没有匹配的仓库指南。', items: warehouseGuideResults },
     ] satisfies SearchSection[]
-  }, [announcements, historyTasks, historyWindowIndex, orderedCompanyDocs, query, secrets, secretsAvailable, warehouseGuides])
+  }, [announcements, historyTasks, orderedCompanyDocs, query, secrets, secretsAvailable, warehouseGuides])
 
   function openSearchResult(item: SearchResult) {
     if (item.kind === 'task' && item.taskId) {
@@ -757,26 +714,36 @@ export default function NoticesScreen(props: Props) {
   }
 
   function renderSearchSection(section: SearchSection) {
-    const canExpandHistory = section.key === 'task' && historyWindowIndex < HISTORY_SEARCH_WINDOWS.length - 1
-    const nextMonths = canExpandHistory ? HISTORY_SEARCH_WINDOWS[historyWindowIndex + 1] : null
+    const isHistory = section.key === 'task'
+    const visibleItems = isHistory ? section.items.slice(0, visibleHistoryCount) : section.items
+    const historyStatus = taskHistory.busy || (!taskHistory.started && !taskHistory.failed)
+      ? '正在查找历史任务…'
+      : taskHistory.failed ? '这段历史没加载成功，已找到的结果仍保留。' : null
+    function historyButton(label: string, action: () => void, disabled = false) {
+      return (
+        <Pressable accessibilityRole="button" disabled={disabled} onPress={action}
+          style={({ pressed }) => [styles.searchMoreBtn, pressed ? styles.rowPressed : null, disabled ? styles.searchMoreBtnDisabled : null]}>
+          <Text style={styles.searchMoreBtnText}>{label}</Text>
+        </Pressable>
+      )
+    }
     return (
       <View key={section.key} style={styles.searchGroup}>
         <View style={styles.searchGroupHead}>
           <Text style={styles.searchGroupTitle}>{section.title}</Text>
           <Text style={styles.searchGroupMeta}>{section.items.length} 条</Text>
         </View>
-        {section.items.length ? section.items.map(renderSearchResult) : <Text style={styles.searchEmptyText}>{section.emptyText}</Text>}
-        {canExpandHistory ? (
-          <Pressable
-            onPress={onExpandHistorySearch}
-            style={({ pressed }) => [styles.searchMoreBtn, pressed ? styles.rowPressed : null, historyLoadingMore ? styles.searchMoreBtnDisabled : null]}
-            disabled={historyLoadingMore}
-          >
-            <Text style={styles.searchMoreBtnText}>
-              {historyLoadingMore ? '加载中...' : `展示更多历史任务（扩展到最近 ${nextMonths} 个月）`}
-            </Text>
-          </Pressable>
-        ) : null}
+        {visibleItems.length ? visibleItems.map(renderSearchResult)
+          : !isHistory || !historyStatus ? <Text style={styles.searchEmptyText}>{section.emptyText}</Text> : null}
+        {isHistory && historyStatus ? <Text style={styles.searchEmptyText}>{historyStatus}</Text> : null}
+        {isHistory && visibleItems.length < section.items.length
+          ? historyButton('显示更多匹配结果', () => setVisibleHistoryCount(n => n + HISTORY_VISIBLE_STEP)) : null}
+        {isHistory && taskHistory.failed
+          ? historyButton('重试这段历史', () => { if (taskHistory.failed) void taskHistory.load(taskHistory.failed) }) : null}
+        {isHistory && taskHistory.canLoadOlder
+          ? historyButton('查看更多历史', () => { void taskHistory.load('older') }, !!taskHistory.busy || !!taskHistory.failed) : null}
+        {isHistory && taskHistory.canLoadFuture
+          ? historyButton('查找未来任务', () => { void taskHistory.load('future') }, !!taskHistory.busy || !!taskHistory.failed) : null}
       </View>
     )
   }
@@ -1030,7 +997,6 @@ export default function NoticesScreen(props: Props) {
     )
   }
 
-  const hasQuery = !!query.trim()
   const hasAnySearchMatches = searchSections.some(section => section.items.length > 0)
 
   return (
@@ -1052,7 +1018,7 @@ export default function NoticesScreen(props: Props) {
         <Ionicons name="search-outline" size={moderateScale(18)} color="#9CA3AF" />
         <TextInput
           value={query}
-          onChangeText={setQuery}
+          onChangeText={value => { setQuery(value); setVisibleHistoryCount(HISTORY_VISIBLE_STEP) }}
           style={styles.searchInput}
           placeholder="输入关键词搜索房源、线下密码、历史任务、公司文档、仓库指南、公告..."
           placeholderTextColor="#9CA3AF"
@@ -1072,7 +1038,7 @@ export default function NoticesScreen(props: Props) {
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           >
             {searchSections.map(renderSearchSection)}
-            {!hasAnySearchMatches ? <Text style={styles.emptyText}>暂无匹配内容，可试试房号、密码盒编号、位置、地址、Wi-Fi、客服规定、公告标题或指南关键词。</Text> : null}
+            {!hasAnySearchMatches && taskHistory.started && !taskHistory.busy && !taskHistory.failed ? <Text style={styles.emptyText}>暂无匹配内容，可试试房号、密码盒编号、位置、地址、Wi-Fi、客服规定、公告标题或指南关键词。</Text> : null}
           </ScrollView>
         </View>
       ) : (
