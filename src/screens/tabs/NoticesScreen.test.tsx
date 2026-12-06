@@ -1,14 +1,16 @@
 import React from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native'
+import { RefreshControl } from 'react-native'
 import { I18nProvider } from '../../lib/i18n'
 
 const mockNavigate = jest.fn()
 let mockNoticeItems: any[] = []
+let mockIsFocused = true
 let mockAuthUser: any = { id: 'u1', username: 'tester', role: 'cleaner', roles: ['cleaner'] }
-const mockListWorkTasks = jest.fn(async () => [] as any[])
+const mockListWorkTasks = jest.fn(async (_token: string, _params: { date_from: string; date_to: string; view?: string }) => [] as any[])
 
 jest.mock('@react-navigation/native', () => ({
-  useIsFocused: () => true,
+  useIsFocused: () => mockIsFocused,
 }))
 
 jest.mock('../../lib/auth', () => ({
@@ -100,16 +102,155 @@ jest.mock('../../lib/workTasksStore', () => ({
 }))
 
 function renderScreen() {
-  const NoticesScreen = require('./NoticesScreen').default as React.ComponentType<any>
   return render(
     <I18nProvider>
-      <NoticesScreen
-        navigation={{ navigate: mockNavigate, addListener: jest.fn(() => () => {}) } as any}
-        route={{ key: 'notices', name: 'NoticesList' } as any}
-      />
+      <NoticesRefreshProbe />
     </I18nProvider>,
   )
 }
+
+jest.mock('../../lib/taskBusinessDate', () => ({
+  ...jest.requireActual('../../lib/taskBusinessDate'),
+  taskBusinessDateKey: () => '2026-12-05',
+}))
+
+const searchPlaceholder = '输入关键词搜索房源、线下密码、历史任务、公司文档、仓库指南、公告...'
+const findTask = (ui: ReturnType<typeof renderScreen>) => fireEvent.changeText(ui.getByPlaceholderText(searchPlaceholder), 'HISTORY1')
+const syntheticHistory = (id: string, date: string, code = 'HISTORY1') => ({
+  id, task_kind: 'cleaning', scheduled_date: date, property: { code },
+})
+
+beforeEach(() => {
+  mockListWorkTasks.mockReset().mockResolvedValue([])
+  mockIsFocused = true
+})
+
+test('no history request on open, ordinary refresh or refocus without keyword', async () => {
+  const { refreshNotices } = jest.requireMock('../../lib/noticesStore') as { refreshNotices: jest.Mock }
+  refreshNotices.mockClear()
+  const ui = render(<I18nProvider><NoticesRefreshProbe /></I18nProvider>)
+  await act(async () => {
+    await ui.UNSAFE_getByType(RefreshControl).props.onRefresh()
+  })
+  await act(async () => {
+    mockIsFocused = false
+    ui.update(<I18nProvider><NoticesRefreshProbe /></I18nProvider>)
+  })
+  await act(async () => {
+    mockIsFocused = true
+    ui.update(<I18nProvider><NoticesRefreshProbe /></I18nProvider>)
+    await new Promise(resolve => setTimeout(resolve, 300))
+  })
+  expect(refreshNotices).toHaveBeenCalledTimes(1)
+  expect(mockListWorkTasks).not.toHaveBeenCalled()
+})
+
+function NoticesRefreshProbe() {
+  const Screen = require('./NoticesScreen').default as React.ComponentType<any>
+  return <Screen navigation={{ navigate: mockNavigate }} route={{ key: 'notices', name: 'NoticesList' }} />
+}
+
+test('loads 14 inclusive days, then a contiguous manager history slice and separately finds older matches', async () => {
+  const before = mockAuthUser
+  mockAuthUser = { id: 'manager-history', role: 'admin', roles: ['admin'] }
+  const recent = Array.from({ length: 12 }, (_, i) => syntheticHistory(`recent-${i}`, '2026-12-01'))
+  mockListWorkTasks.mockResolvedValueOnce(recent)
+    .mockResolvedValueOnce([recent[0], syntheticHistory('older-match', '2026-10-23')])
+  mockNavigate.mockClear()
+  const ui = renderScreen()
+  try {
+    findTask(ui)
+    await waitFor(() => expect(ui.getByText('查看更多历史')).toBeTruthy())
+    expect(mockListWorkTasks).toHaveBeenNthCalledWith(1, 'local:test', { date_from: '2026-11-22', date_to: '2026-12-05', view: 'all' })
+    const older = ui.getByText('查看更多历史')
+    await act(async () => {
+      fireEvent.press(older)
+      fireEvent.press(older)
+    })
+    expect(mockListWorkTasks).toHaveBeenCalledTimes(2)
+    expect(mockListWorkTasks).toHaveBeenNthCalledWith(2, 'local:test', { date_from: '2026-10-22', date_to: '2026-11-21', view: 'all' })
+    expect(ui.queryByText(/2026-10-23/)).toBeNull()
+    fireEvent.press(ui.getByText('显示更多匹配结果'))
+    expect(ui.getByText(/2026-10-23/)).toBeTruthy()
+    expect(ui.getAllByText('任务：HISTORY1')).toHaveLength(13)
+    fireEvent.press(ui.getByText(/2026-10-23/))
+    expect(mockNavigate).toHaveBeenCalledWith('TaskDetail', { id: 'older-match' })
+  } finally {
+    ui.unmount()
+    mockAuthUser = before
+  }
+})
+
+test('manual refresh with a keyword replaces only the recent slice and retains explicitly loaded older matches', async () => {
+  const stale = syntheticHistory('recent-stale', '2026-12-01')
+  mockListWorkTasks.mockResolvedValueOnce([stale])
+    .mockResolvedValueOnce([stale, syntheticHistory('older-retained', '2026-10-23')])
+    .mockRejectedValueOnce(new Error('fixture refresh timeout'))
+    .mockResolvedValueOnce([syntheticHistory('recent-updated', '2026-12-03')])
+  const ui = renderScreen()
+  findTask(ui)
+  await waitFor(() => expect(ui.getByText(/2026-12-01/)).toBeTruthy())
+  fireEvent.press(ui.getByText('查看更多历史'))
+  await waitFor(() => expect(ui.getByText(/2026-10-23/)).toBeTruthy())
+  await act(async () => { await ui.UNSAFE_getByType(RefreshControl).props.onRefresh() })
+  expect(mockListWorkTasks).toHaveBeenCalledTimes(3)
+  expect(mockListWorkTasks.mock.calls[2]).toEqual(mockListWorkTasks.mock.calls[0])
+  expect(ui.getByText(/2026-12-01/)).toBeTruthy()
+  expect(ui.getByText(/2026-10-23/)).toBeTruthy()
+  fireEvent.press(ui.getByText('重试这段历史'))
+  await waitFor(() => expect(ui.getByText(/2026-12-03/)).toBeTruthy())
+  expect(mockListWorkTasks).toHaveBeenCalledTimes(4)
+  expect(mockListWorkTasks.mock.calls[3]).toEqual(mockListWorkTasks.mock.calls[0])
+  expect(ui.queryByText(/2026-12-01/)).toBeNull()
+  expect(ui.getByText(/2026-10-23/)).toBeTruthy()
+})
+
+test('retries the same failed slice without losing matched results and searches future only on demand', async () => {
+  mockListWorkTasks.mockResolvedValueOnce([syntheticHistory('recent', '2026-12-01')])
+    .mockRejectedValueOnce(new Error('fixture timeout'))
+    .mockResolvedValueOnce([syntheticHistory('older', '2026-10-23')])
+    .mockResolvedValueOnce([syntheticHistory('future', '2026-12-06')])
+  const ui = renderScreen()
+  findTask(ui)
+  await waitFor(() => expect(ui.getByText('查看更多历史')).toBeTruthy())
+  fireEvent.press(ui.getByText('查看更多历史'))
+  await waitFor(() => expect(ui.getByText('重试这段历史')).toBeTruthy())
+  expect(ui.getByText(/2026-12-01/)).toBeTruthy()
+  fireEvent.press(ui.getByText('重试这段历史'))
+  await waitFor(() => expect(ui.getByText(/2026-10-23/)).toBeTruthy())
+  expect(mockListWorkTasks.mock.calls[1]).toEqual(mockListWorkTasks.mock.calls[2])
+  expect(mockListWorkTasks).toHaveBeenCalledTimes(3)
+  fireEvent.press(ui.getByText('查找未来任务'))
+  await waitFor(() => expect(ui.getByText(/2026-12-06/)).toBeTruthy())
+  expect(mockListWorkTasks).toHaveBeenNthCalledWith(4, 'local:test', { date_from: '2026-12-06', date_to: '2026-12-19', view: 'mine' })
+})
+
+test.each(['late success', 'late failure'])('ignores a manager request after account switch (%s)', async (outcome) => {
+  const before = mockAuthUser
+  mockAuthUser = { id: 'manager-old', role: 'admin', roles: ['admin'] }
+  let arrive: () => void = () => {}
+  mockListWorkTasks.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    arrive = () => {
+      if (outcome === 'late failure') reject(new Error('fixture old session timeout'))
+      else resolve([syntheticHistory('manager-only', '2026-11-27')])
+    }
+  })).mockResolvedValueOnce([syntheticHistory('new-staff', '2026-11-28')])
+  const ui = render(<I18nProvider><NoticesRefreshProbe /></I18nProvider>)
+  try {
+    findTask(ui)
+    await waitFor(() => expect(mockListWorkTasks).toHaveBeenCalledTimes(1))
+    mockAuthUser = { id: 'staff-new', role: 'cleaner', roles: ['cleaner'] }
+    ui.update(<I18nProvider><NoticesRefreshProbe /></I18nProvider>)
+    await waitFor(() => expect(ui.getByText(/2026-11-28/)).toBeTruthy())
+    await act(async () => { arrive() })
+    expect(ui.queryByText(/2026-11-27/)).toBeNull()
+    expect(ui.queryByText('重试这段历史')).toBeNull()
+    expect(ui.getByText(/2026-11-28/)).toBeTruthy()
+  } finally {
+    ui.unmount()
+    mockAuthUser = before
+  }
+})
 
 test('information center search shows offline passwords without copy action', async () => {
   mockNavigate.mockClear()

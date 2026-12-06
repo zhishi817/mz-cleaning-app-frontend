@@ -71,13 +71,14 @@ export default function ContactsScreen(props: Props) {
         const id0 = String(u.id || '').trim()
         const isMe = !!(myId && id0 && id0 === myId)
         const display = String((u as any).display_name || '').trim()
+        const nickname = String(u.contact_nickname || '').trim()
         const username = String(u.username || '').trim()
         const avatar0 = normalizeAvatarUrl((u as any).avatar_url)
         const phone0 = (u as any).phone_au == null ? null : String((u as any).phone_au || '').trim() || null
         return {
           id: `user:${id0 || username || String(u.id)}`,
           source: 'system',
-          name: (isMe ? (myDisplay || display) : display) || username || id0 || String(u.id),
+          name: nickname || (isMe ? (myDisplay || display) : display) || username || id0 || String(u.id),
           avatar_url: isMe ? (myAvatar || avatar0) : avatar0,
           phone_au: phone0,
           username,
@@ -127,7 +128,7 @@ export default function ContactsScreen(props: Props) {
       ? allItems.filter(c => {
           const name = String(c.name || '').toLowerCase()
           const phone = String(c.phone_au || '').toLowerCase()
-          return name.includes(q) || phone.includes(q)
+          return name.includes(q) || phone.includes(q) || String(c.username || '').toLowerCase().includes(q)
         })
       : allItems
     const sorted = [...filtered].sort((a, b) => String(a.name).localeCompare(String(b.name)))

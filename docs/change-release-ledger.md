@@ -1,5 +1,132 @@
 # Change Release Ledger
 
+## CRL-20261205-002 — MZ-150 show the admin nickname in Contacts only
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Request:** Make the admin-set nickname visible in the App address book.
+- **Outcome:** Directory cards and details show the supplied nickname first, including for the current user. Empty or absent nickname preserves the existing display name and username fallback.
+
+### Implementation
+
+- Read the optional contacts response field only in ContactsScreen. Leave other consumers, task and payroll names, contact actions, and App profile editing unchanged. Search can still find a nickname-bearing contact using the username.
+
+### Files / Areas
+
+- `src/lib/api.ts` — optional directory field type.
+- `src/screens/tabs/ContactsScreen.tsx` — display and lookup.
+- `src/screens/tabs/ContactsScreen.test.tsx` — nickname, fallback and username lookup regression.
+- `docs/change-release-ledger.md` — this record.
+
+### Impact / Dependencies
+
+- Depends on optional responses from `root/CRL-20261205-002`. Compatible with the older API. No privilege, dependency, persistence, schema or production changes from the App candidate. Roll back by reverting App code.
+
+### Validation
+
+- TypeScript and all 10 Contacts screen tests passed. No actual device or deployed App verification. No commit, push, PR, rollout or OTA.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none in the candidate after exact-path staging.
+- `src/lib/api.ts` — SHA-256: `38263e8de5d5742b14e423cfec1b20552494623e7b1c6a5e9fe01be515fd2246`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `d47c4041b3391f466c4fa87099ebdf7b15cad3c575a8bcd515f484feabfbf1e8`
+- `src/screens/tabs/ContactsScreen.test.tsx` — SHA-256: `e8d6fbda6d8d48440b2b852a2253dbe5b20e985c428d45a5b4b29a07a95aeb92`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `08dfdf55b1f8432ecda830a7ab803f4b3b7e4c6c1b709536f017a1ba3eeedb43`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `56c37be1ac3072865b4651625461c66563b19d0c849765a48c235d562cc68f95`
+- `src/screens/tabs/ContactsScreen.tsx` — SHA-256: `fd83803f60ca43b6d7272557102d04a24271f4fe6a21ab8485a27fb79eeae867`
+
+### Release Attempts
+
+- Joint App attempt RA-20261206-020 is recorded under `mobile/CRL-20261205-003`.
+
+## CRL-20261205-003 — MZ-149 load Notifications task history only when searched
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Board:** MZ-149
+- **Request:** Search the most recent two weeks first and keep 「查看更多历史」; remove the automatic long lookup.
+- **Outcome:** Opening, refocusing or refreshing Notifications without a keyword does not start task-history reads. An active keyword loads 14 Melbourne calendar days including today; explicit pull-to-refresh updates only that recent slice, replacing stale recent results while preserving explicitly loaded older/future matches. The older button advances through contiguous, non-overlapping pages up to 31 days and reaches the existing twelve-month horizon. Future results remain explicit, not preloaded.
+
+### Implementation
+
+- Use the same read-only projection and existing role mapping. Keep keyword matching and loaded records in this screen, separate from the ordinary Tasks store. Serialize reads, ignore results and errors from a superseded session, dedupe task IDs, and retry the exact failed dates without losing previous results. For active manual refresh, retain the previous results on a failed request and replace recent records only after a successful response.
+- Replace the hard first-12 result cap with visible paging. Preserve task result routing and the separate direct-notice action. The date range is bounded for manager and staff reads; no API validation or old-app behavior changes.
+
+### Files / Areas
+
+- `src/screens/tabs/useNoticeTaskHistory.ts` — isolated read state and bounded date slices.
+- `src/screens/tabs/NoticesScreen.tsx` — remove eager history load, integrate search and pagination.
+- `src/screens/tabs/NoticesScreen.test.tsx` — no eager traffic, range boundaries, access and navigation to older matches, retry, active-search refresh, and account-switch tests.
+- `docs/change-release-ledger.md` — validation and release scope.
+
+### Impact / Dependencies
+
+- Mobile only; no new endpoint, permissions, native configuration, DB, writes or dependencies. No query terms sent to the server, no new logs/persistent storage, synthetic test data only. Rollback is reverting just this App change. Older App builds are not altered by this local candidate. Scope does not claim a fix for the production backend restart mechanism.
+
+### Validation
+
+- App Dev baseline `68f3b9816658219af53b8dc53efce2fd096f2642`, fresh fetch verified. Focused Notices and NoticeDetail Jest tests: 37/37, including separate direct-notice routing.
+- `npm run check:ci` passed: range audit 57/57, worktree coverage 4/4, TypeScript, lint (warnings only), button audit, fast suite 167/167 and all 101 Jest suites / 1,190 tests. Changed-file lint and typecheck rerun at the final source; no new lint warnings.
+- No commit, push, PR, merge, deploy, OTA, simulator/emulator, physical-device or production test.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none in the candidate after exact-path staging.
+- `src/screens/tabs/NoticesScreen.test.tsx` — SHA-256: `01fe40bf651a08ad0e800f55a1561123d22f17210bf5d78521a8ce80822befce`
+- `src/screens/tabs/NoticesScreen.test.tsx` — SHA-256: `71bd9358438c028968c29887efa7f54dae30ea78d7e6a134558d3a3db6f8ddfd`
+- `src/screens/tabs/NoticesScreen.test.tsx` — SHA-256: `768efc8c951676b9eb58fa5f3d5668a1aa9af743f8206c56067da3f2d35086ff`
+- `src/screens/tabs/NoticesScreen.test.tsx` — SHA-256: `9deadebebe6a2c9024b7bad060c629dccd09614dd54d0bd5d88ee39747fdc852`
+- `src/screens/tabs/NoticesScreen.test.tsx` — SHA-256: `e20a695e709a515447e99093c3f6e5c8f79655fa9bf2b24559da6506a2641300`
+- `src/screens/tabs/NoticesScreen.test.tsx` — SHA-256: `e48f502b8ff2dee609daa7ad53383b32be136e5ca201afb6b3dcef37c9a6cb6d`
+- `src/screens/tabs/NoticesScreen.test.tsx` — SHA-256: `fd3d6d71e8572f35bc4c12097ccfc922106a8013277e3e13f968c11be9d181f1`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `067e1fd36ca7b4f2c9d0437a099e7461f189cb535173260080509bb3da088a00`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `0ad50e519aca2484307a0ecbf32aab90c9c3f04fe3a2fc5326292bf823dc9eb1`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `1cb9b31d89083f02d556612e4a1d6adcb06d2282f7609fd454cf60f09d58ca22`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `1fc78c79dea8bd74a87b67b4ec2659f06f97f89dff542bc36cccb8a75eb3729a`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `541588e21253a45ca9007003bb72038388b7d743e48e9777d6894b69160eeba8`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `59981bf067894375da405079aa0f0e6ab0a17cf1abb43ffe6cdcf7ac7ce0a597`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `6ad2e74126497c1b4141d3b7fe821e60fc64037ca22ad1588cc97400553a9d9f`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `7678776265b74e264b0bc402ec7fd32d4fb58ff01ecea822293ab3e947eb4056`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `a0f8e9d492abdde0024fc4f4c22b3a721913602825d505e3d6c3c52e72441950`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `a8133126d2be73b9f5c193db5e27e2f87161b5e4bc68eeddc4bd4de6c1354228`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `b045b17810a741b97371fb29079a5c145f60157709b148efbb66eaaf375382cc`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `b100ec0c03a25347ead6aa76b45c4e3e58075edfdb7ec0cb196faee9b370b645`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `bcbd0d30559316e78c456287d251922bd557c616d816843b41e42bfd5d2bd4cd`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `c1b644939cde4bccf43c14ed4a5b203a43bc248d7a57857a545636b269b1a7bd`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `d2d8669fcbd1bcd7f9af9db2f8c4fbbba30e9e12ddb8ab9f6118d5b03ecc8062`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `d95c7636ef4a828b22ce9dae8011890bd73b9a3381492e882912121c7c5a27f7`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `e65eb3a93d9d08bdf3b2cf2fe23e5a4a21e810470ce0ac046737e7c7ebf4a511`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `eef18634a8315c1e498b349a2f922393305c2b97507923a2d144411ea30f54ae`
+- `src/screens/tabs/NoticesScreen.tsx` — SHA-256: `fa3f144539dd1dea0cdc9def0ec3805b914f704f6a04307c108612f93e59b81b`
+- `src/screens/tabs/useNoticeTaskHistory.ts` — SHA-256: `0a4a1284e988bc82f2ad28cba786a5b29721f75a173b826ae9c5a56218e82a04`
+
+### Release Attempts
+
+#### RA-20261206-020
+
+- Repository: `mobile`
+- Selected CRLs: `CRL-20261205-002`, `CRL-20261205-003`
+- Selected CRL identities: `mobile/CRL-20261205-002`, `mobile/CRL-20261205-003`
+- Intended action: `commit`
+- Branch: `codex/mz-selected-143-150-dec06-mobile`
+- Base: `origin/Dev@68f3b9816658219af53b8dc53efce2fd096f2642`; fetched at 2026-12-06T09:18:01Z.
+- Candidate patch SHA-256: `60d54b9a66c94df89a852365fef6209a7c69e7e620fed3ae92b041bcd27965ff`; staged source and tests excluding ledger metadata.
+- Commit SHA: `e5aebce9df06655a08da30be298424091a4c6d27`; reviewed content commit; only this ledger receipt follows.
+- Dependencies: none
+- Paired deployment: MZ-150 requires `root/CRL-20261205-002@dd74abb47e2a0c0ea73133cb3dc624a46d693867` before functional rollout; absent nickname field is backward-compatible. MZ-149 is App only. No merge, deploy, OTA or production DB approval.
+- Required validation: `PASS`; exact integrated npm run check:ci passed on macOS arm64 Node 26.8.1: ledger harness 57/57, ledger 7/7, TypeScript, lint warnings only, button audit, fast Jest 8/167 and full Jest 101/1192. Focused Notices/NoticeDetail/Contacts Jest 3/48, including manual recent refresh and history-free ordinary refresh. Native, simulator, physical devices, weak network, rollout and production: not run.
+- Shared-hunk review: `PASS`; source paths do not overlap; all 33 hunks bound to selected CRLs. Seven paths include this ledger.
+- Generated-file review: `PASS`; source, tests and ledger only; no configuration, dependency, DB or native artifact.
+- Technical state: `committed`; reviewed exact scoped source and tests committed locally.
+- User authorization: `selected-for-commit`; user selected MZ-149/150 App scope and explicitly requested commit, push and PR to Dev; push is a separate gated action.
+- Independent review: `GO` for local commit; independently reproduced exact fingerprint 60d54b9a66c94df89a852365fef6209a7c69e7e620fed3ae92b041bcd27965ff and 33/33 selected hunks; no P0/P1; active-search refresh P2 resolved. Final full CI passed.
+- Action conclusion: `GO`; blockers: none for local commit. No push, PR, merge, deployment, OTA or production data change.
+
 ## CRL-20261203-002 — Keep one active card for the same checkout inspection turnover
 
 - **Repository:** `mobile`

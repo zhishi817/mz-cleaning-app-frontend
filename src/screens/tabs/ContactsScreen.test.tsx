@@ -5,6 +5,7 @@ import { act, render, fireEvent, waitFor } from '@testing-library/react-native'
 import { I18nProvider, useI18n } from '../../lib/i18n'
 import { setContactsSnapshot } from '../../lib/contactsStore'
 import ContactsScreen from './ContactsScreen'
+import { listUsers } from '../../lib/api'
 import ContactDetailScreen from '../contacts/ContactDetailScreen'
 
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
@@ -105,4 +106,24 @@ test('contacts row still navigates to detail when pressed', async () => {
   const ui = await renderContact('list', storedNumber)
   fireEvent.press(await ui.findByText('tester'))
   expect(ui.navigate).toHaveBeenCalledWith('ContactDetail', { id: 'user:u1' })
+})
+
+
+test('directory nickname wins even for self; legacy names and username search remain available', async () => {
+  setContactsSnapshot({ items: [], updated_at: Date.now() })
+  jest.mocked(listUsers).mockResolvedValueOnce([
+    { id: 'u1', username: 'tester', role: 'staff', display_name: 'Original', contact_nickname: ' 小王 ' },
+    { id: 'u2', username: 'second-user', role: 'staff', display_name: '原显示名', contact_nickname: null },
+    { id: 'u3', username: 'legacy-user', role: 'staff' },
+  ])
+  const ui = render(<I18nProvider><Localized locale="zh">
+    <ContactsScreen navigation={{ navigate: jest.fn() } as any} route={{ key: 'k', name: 'ContactsList' }} />
+  </Localized></I18nProvider>)
+  expect(await ui.findByText('小王')).toBeTruthy()
+  expect(ui.getByText('原显示名')).toBeTruthy()
+  expect(ui.getByText('legacy-user')).toBeTruthy()
+  expect(ui.queryByText('Original')).toBeNull()
+  fireEvent.changeText(ui.getByPlaceholderText('搜索姓名'), 'tester')
+  expect(ui.getByText('小王')).toBeTruthy()
+  expect(ui.queryByText('原显示名')).toBeNull()
 })
