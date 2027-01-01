@@ -61,7 +61,9 @@ jest.mock('../../lib/cleaningConsumablesDraft', () => ({
   getCleaningConsumablesDraft: jest.fn(async () => null),
   isLocalCleaningConsumablesPhotoUri: jest.fn((value: any) => String(value || '').startsWith('file://')),
   persistCompressedCleaningConsumablesPhoto: jest.fn(async () => ({ localUri: 'file:///photo.jpg', name: 'photo.jpg', mimeType: 'image/jpeg' })),
+  removeCleaningConsumablesDraft: jest.fn(async () => {}),
   setCleaningConsumablesDraft: jest.fn(async () => {}),
+  updateCleaningConsumablesDraft: jest.fn(async () => null),
 }))
 jest.mock('../../lib/cleaningConsumablesSubmitQueue', () => ({
   enqueueAndProcessCleaningConsumablesSubmit: jest.fn(async () => ({ processed: 1, remaining: 0, succeeded_task_ids: ['cleaning-1'] })),
@@ -76,6 +78,7 @@ jest.mock('../../lib/useSuppliesCatalogStore', () => ({
 jest.mock('../../lib/api', () => ({
   getCleaningConsumables: jest.fn(async () => ({ items: [] })),
   isRetryableApiError: jest.fn(() => false),
+  isTerminalAuthApiError: jest.fn(() => false),
   submitCleaningConsumables: jest.fn(async () => ({})),
   uploadCleaningMedia: jest.fn(async () => ({ url: 'https://example.test/photo.jpg' })),
 }))
@@ -227,6 +230,331 @@ test('离线提交待同步时显示重试上传', async () => {
   const ui = renderSuppliesForm()
   await waitFor(() => expect(ui.getByText('已离线保存，待联网自动同步照片和补品记录。')).toBeTruthy())
   expect(ui.getByTestId('supplies-submit-label').props.children).toBe('重试上传')
+})
+
+test('MZ185 缺卷纸确认随同一草稿重试和重开复用，缺项变化后重新确认且取消不提交', async () => {
+  mockSuppliesCatalogState.items = [
+    { id: 'toilet_paper', label: '卷纸', kind: 'consumable', required: true, requires_photo_when_low: true },
+  ]
+  mockSuppliesCatalogState.hydrated = true
+  const draft = require('../../lib/cleaningConsumablesDraft')
+  const submitQueue = require('../../lib/cleaningConsumablesSubmitQueue')
+  let confirmationCount = 0
+  let confirmationAction: '已检查' | '取消' = '已检查'
+  let captureChangedQuantityRace = false
+  let confirmationCountAtChangedQuantity = 0
+  let latePostConfirmationDraft: any = null
+  let queueListener: ((taskId: string) => void) | null = null
+  submitQueue.subscribeCleaningConsumablesSubmitQueue.mockImplementation((listener: (taskId: string) => void) => {
+    queueListener = listener
+    return () => {
+      queueListener = null
+    }
+  })
+  let storedDraft: any = {
+    task_id: 'cleaning-1',
+    updated_at: '2026-12-19T00:00:00.000Z',
+    pending_submit: true,
+    submit_status: 'waiting_sync',
+    scene_photo_template_version: 'kitchen_storage_v2',
+    living_room_photo_url: 'file:///living-room.jpg',
+    remote_tv_photo_url: 'file:///remote-tv.jpg',
+    items: [
+      { item_id: 'toilet_paper', label: '卷纸', status: 'low', qty: 1, note: null, photo_urls: ['file:///toilet-paper.jpg'] },
+    ],
+    extra_photo_urls: {
+      shower_drain_photo_1: 'file:///shower-drain.jpg',
+      cutlery_drawer_photo_v2: 'file:///cutlery-drawer.jpg',
+      kitchen_utensils_drawer_photo_v2: 'file:///kitchen-utensils-drawer.jpg',
+      cups_dishes_cabinet_photo_v2: 'file:///cups-dishes-cabinet.jpg',
+      vacuum_used_photo: 'file:///vacuum-used.jpg',
+    },
+    photo_meta: {},
+  }
+  draft.getCleaningConsumablesDraft.mockImplementation(async () => storedDraft)
+  draft.setCleaningConsumablesDraft.mockImplementation(async (_taskId: string, patch: any) => {
+    storedDraft = { ...storedDraft, ...patch, task_id: 'cleaning-1', updated_at: '2026-12-19T00:00:01.000Z' }
+    if (
+      captureChangedQuantityRace
+      && confirmationCount > confirmationCountAtChangedQuantity
+      && patch.submit_status === 'draft'
+      && String(patch.toilet_paper_mirror_checked_signature || '').trim()
+    ) {
+      latePostConfirmationDraft = { ...storedDraft }
+    }
+    return storedDraft
+  })
+  const retainedCompletionMedia = [{
+    media_id: 'completion-local-1',
+    slot: 'completion:living:completion-local-1',
+    media_kind: 'completion_photo',
+    area: 'living',
+    local_uri: 'file:///retained-completion.jpg',
+    remote_url: null,
+    upload_status: 'local',
+  }]
+  let nextQueueOutcome: 'waiting' | 'success' = 'waiting'
+  submitQueue.enqueueAndProcessCleaningConsumablesSubmit.mockImplementation(async () => {
+    if (nextQueueOutcome === 'success') {
+      nextQueueOutcome = 'waiting'
+      storedDraft = {
+        ...storedDraft,
+        pending_submit: false,
+        submit_status: 'draft',
+        consumables_business_saved: true,
+        media: retainedCompletionMedia,
+      }
+      return { processed: 1, remaining: 0, succeeded_task_ids: ['cleaning-1'] }
+    }
+    storedDraft = {
+      ...storedDraft,
+      pending_submit: true,
+      submit_status: 'waiting_sync',
+    }
+    queueListener?.('cleaning-1')
+    if (latePostConfirmationDraft) {
+      storedDraft = { ...latePostConfirmationDraft }
+      queueListener?.('cleaning-1')
+      latePostConfirmationDraft = null
+    }
+    return { processed: 1, remaining: 1, succeeded_task_ids: [] }
+  })
+  const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation((title: string, _message?: string, buttons?: any[]) => {
+    if (title !== '确认检查') return
+    confirmationCount += 1
+    buttons?.find((button) => button.text === confirmationAction)?.onPress?.()
+  })
+
+  const first = renderSuppliesForm()
+  await waitFor(() => expect(first.getByTestId('supplies-room-confirm-label').props.children).toBe('房号正确，继续'))
+  fireEvent.press(first.getByTestId('supplies-room-confirm'))
+  await waitFor(() => expect(first.queryByTestId('supplies-room-confirmation')).toBeNull())
+
+  fireEvent.press(first.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(first.getByTestId('supplies-submit').props.disabled).toBeFalsy())
+  expect(confirmationCount).toBe(1)
+  expect(draft.setCleaningConsumablesDraft).toHaveBeenCalledWith(
+    'cleaning-1',
+    expect.objectContaining({
+      toilet_paper_mirror_checked_signature: expect.stringContaining('"task_id":"cleaning-1"'),
+    }),
+  )
+
+  fireEvent.press(first.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(first.getByTestId('supplies-submit').props.disabled).toBeFalsy())
+  expect(confirmationCount).toBe(1)
+  first.unmount()
+
+  const reopened = renderSuppliesForm()
+  await waitFor(() => expect(reopened.getByTestId('supplies-room-confirm-label').props.children).toBe('房号正确，继续'))
+  fireEvent.press(reopened.getByTestId('supplies-room-confirm'))
+  await waitFor(() => expect(reopened.queryByTestId('supplies-room-confirmation')).toBeNull())
+  fireEvent.press(reopened.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(3))
+  await waitFor(() => expect(reopened.getByTestId('supplies-submit').props.disabled).toBeFalsy())
+  expect(confirmationCount).toBe(1)
+
+  confirmationAction = '取消'
+  fireEvent.changeText(reopened.getByPlaceholderText('缺多少'), '2')
+  fireEvent.press(reopened.getByTestId('supplies-submit'))
+  await waitFor(() => expect(confirmationCount).toBe(2))
+  expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(3)
+
+  confirmationAction = '已检查'
+  nextQueueOutcome = 'success'
+  fireEvent.press(reopened.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(4))
+  await waitFor(() => expect(reopened.getByTestId('supplies-submit').props.disabled).toBeFalsy())
+  expect(confirmationCount).toBe(3)
+  expect(storedDraft).toEqual(expect.objectContaining({
+    submit_status: 'draft',
+    pending_submit: false,
+    toilet_paper_mirror_checked_signature: expect.any(String),
+    media: retainedCompletionMedia,
+  }))
+  reopened.unmount()
+
+  const afterSuccess = renderSuppliesForm()
+  await waitFor(() => expect(afterSuccess.getByTestId('supplies-room-confirm-label').props.children).toBe('房号正确，继续'))
+  fireEvent.press(afterSuccess.getByTestId('supplies-room-confirm'))
+  await waitFor(() => expect(afterSuccess.queryByTestId('supplies-room-confirmation')).toBeNull())
+  confirmationAction = '取消'
+  fireEvent.press(afterSuccess.getByTestId('supplies-submit'))
+  await waitFor(() => expect(confirmationCount).toBe(4))
+  expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(4)
+  expect(storedDraft.media).toEqual(retainedCompletionMedia)
+
+  confirmationAction = '已检查'
+  fireEvent.press(afterSuccess.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(5))
+  await waitFor(() => expect(afterSuccess.getByTestId('supplies-submit').props.disabled).toBeFalsy())
+  expect(confirmationCount).toBe(5)
+
+  confirmationAction = '取消'
+  fireEvent.press(afterSuccess.getByText('不足'))
+  fireEvent.press(afterSuccess.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(6))
+  await waitFor(() => expect(afterSuccess.getByTestId('supplies-submit').props.disabled).toBeFalsy())
+  expect(confirmationCount).toBe(5)
+
+  confirmationAction = '已检查'
+  nextQueueOutcome = 'success'
+  fireEvent.press(afterSuccess.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(7))
+  expect(confirmationCount).toBe(5)
+  afterSuccess.unmount()
+
+  const changedAfterSuccess = renderSuppliesForm()
+  await waitFor(() => expect(changedAfterSuccess.getByTestId('supplies-room-confirm-label').props.children).toBe('房号正确，继续'))
+  fireEvent.press(changedAfterSuccess.getByTestId('supplies-room-confirm'))
+  await waitFor(() => expect(changedAfterSuccess.queryByTestId('supplies-room-confirmation')).toBeNull())
+  captureChangedQuantityRace = true
+  confirmationCountAtChangedQuantity = confirmationCount
+  fireEvent.changeText(changedAfterSuccess.getByPlaceholderText('缺多少'), '3')
+  fireEvent.press(changedAfterSuccess.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(8))
+  await waitFor(() => expect(changedAfterSuccess.getByTestId('supplies-submit').props.disabled).toBeFalsy())
+  expect(confirmationCount).toBe(6)
+
+  nextQueueOutcome = 'success'
+  fireEvent.press(changedAfterSuccess.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(9))
+  expect(confirmationCount).toBe(6)
+
+  fireEvent.press(changedAfterSuccess.getByText('足够'))
+  fireEvent.press(changedAfterSuccess.getByTestId('supplies-submit'))
+  await waitFor(() => expect(submitQueue.enqueueAndProcessCleaningConsumablesSubmit).toHaveBeenCalledTimes(10))
+  expect(confirmationCount).toBe(6)
+  changedAfterSuccess.unmount()
+  alertSpy.mockRestore()
+
+  await jest.isolateModulesAsync(async () => {
+    const storage = require('@react-native-async-storage/async-storage') as { clear: () => Promise<void> }
+    await storage.clear()
+    const isolatedApi = require('../../lib/api') as {
+      getCleaningConsumables: jest.Mock
+      isRetryableApiError: jest.Mock
+      isTerminalAuthApiError: jest.Mock
+      submitCleaningConsumables: jest.Mock
+    }
+    isolatedApi.getCleaningConsumables.mockResolvedValue({ items: [] })
+    isolatedApi.isRetryableApiError.mockReturnValue(true)
+    isolatedApi.isTerminalAuthApiError.mockReturnValue(false)
+    isolatedApi.submitCleaningConsumables.mockResolvedValue({ ok: true })
+    const isolatedOwnedStorage = new Map<string, any>()
+    jest.unmock('../../lib/mediaCaptureIdentity')
+    jest.doMock('../../lib/mediaCaptureIdentity', () => ({
+      assertMediaCaptureSession: jest.fn(),
+      guardMediaRequest: (request: (...args: any[]) => any) => request,
+      getOwnedMediaJson: jest.fn(async (key: string) => isolatedOwnedStorage.get(key) ?? null),
+      removeOwnedMediaJson: jest.fn(async (key: string) => {
+        isolatedOwnedStorage.delete(key)
+      }),
+      setOwnedMediaJson: jest.fn(async (key: string, value: any) => {
+        isolatedOwnedStorage.set(key, value)
+      }),
+    }))
+    let queueDraft: any = {
+      captured_by_user_id: 'cleaner-1',
+      task_id: 'cleaning-1',
+      draft_id: 'draft-mz185-local-finalize',
+      queue_item_id: 'queue-mz185-local-finalize',
+      submit_id: 'submit-mz185-local-finalize',
+      revision: 1,
+      updated_at: '2026-12-19T04:00:00.000Z',
+      pending_submit: true,
+      submit_consumables: true,
+      restock_submit_enabled: false,
+      completion_submit_enabled: false,
+      consumables_business_saved: false,
+      restock_business_saved: false,
+      completion_business_saved: false,
+      submit_status: 'ready_to_submit',
+      retry_count: 0,
+      toilet_paper_mirror_checked_signature: 'confirmed-task-cleaning-1-qty-3',
+      items: [{ item_id: 'toilet_paper', label: '卷纸', status: 'low', qty: 3, photo_url: 'cleaning/fixture/mz185/toilet-paper.jpg', photo_urls: ['cleaning/fixture/mz185/toilet-paper.jpg'] }],
+      extra_photo_urls: {},
+      photo_meta: {},
+      media: [{
+        captured_by_user_id: 'cleaner-1',
+        media_id: 'completion-local-1',
+        slot: 'completion:living:completion-local-1',
+        media_kind: 'completion_photo',
+        area: 'living',
+        local_uri: 'file:///retained-completion.jpg',
+        remote_url: null,
+        upload_status: 'local',
+      }],
+    }
+    let failRetainedDraftFinalizeOnce = true
+    const isolatedDraft = require('../../lib/cleaningConsumablesDraft') as {
+      getCleaningConsumablesDraft: jest.Mock
+      isLocalCleaningConsumablesPhotoUri: jest.Mock
+      removeCleaningConsumablesDraft: jest.Mock
+      updateCleaningConsumablesDraft: jest.Mock
+    }
+    isolatedDraft.getCleaningConsumablesDraft.mockImplementation(async (taskId: string) => taskId === 'cleaning-1' ? queueDraft : null)
+    isolatedDraft.isLocalCleaningConsumablesPhotoUri.mockImplementation((value: any) => String(value || '').startsWith('file://'))
+    isolatedDraft.removeCleaningConsumablesDraft.mockImplementation(async (taskId: string) => {
+      if (taskId === 'cleaning-1') queueDraft = null
+    })
+    isolatedDraft.updateCleaningConsumablesDraft.mockImplementation(async (taskId: string, updater: (draft: any) => any) => {
+      if (taskId !== 'cleaning-1' || !queueDraft) return null
+      const next = updater(queueDraft)
+      if (
+        failRetainedDraftFinalizeOnce
+        && next.submit_status === 'draft'
+        && next.pending_submit === false
+        && next.toilet_paper_mirror_checked_signature == null
+      ) {
+        failRetainedDraftFinalizeOnce = false
+        throw new Error('MZ185_LOCAL_RETAINED_DRAFT_FINALIZE_FAILED')
+      }
+      queueDraft = {
+        ...next,
+        revision: Number(queueDraft.revision || 0) + 1,
+        updated_at: '2026-12-19T04:00:01.000Z',
+      }
+      return queueDraft
+    })
+    const actualQueue = jest.requireActual('../../lib/cleaningConsumablesSubmitQueue') as typeof import('../../lib/cleaningConsumablesSubmitQueue')
+    const originalSubmitId = queueDraft.submit_id
+    await actualQueue.enqueueCleaningConsumablesSubmit('cleaning-1')
+
+    const firstAttempt = await actualQueue.processCleaningConsumablesSubmitQueue('test-token', 'executor')
+    expect(firstAttempt).toEqual({ processed: 0, remaining: 1, succeeded_task_ids: [] })
+    expect(isolatedApi.submitCleaningConsumables).toHaveBeenCalledTimes(1)
+    expect(await actualQueue.isCleaningConsumablesSubmitQueued('cleaning-1')).toBe(true)
+    expect(queueDraft).toEqual(expect.objectContaining({
+      submit_id: originalSubmitId,
+      consumables_business_saved: true,
+      pending_submit: true,
+      toilet_paper_mirror_checked_signature: 'confirmed-task-cleaning-1-qty-3',
+      media: [expect.objectContaining({
+        media_id: 'completion-local-1',
+        local_uri: 'file:///retained-completion.jpg',
+      })],
+    }))
+
+    const recovered = await actualQueue.enqueueAndProcessCleaningConsumablesSubmit('test-token', 'executor', 'cleaning-1')
+    expect(recovered).toEqual({ processed: 1, remaining: 0, succeeded_task_ids: ['cleaning-1'] })
+    expect(isolatedApi.submitCleaningConsumables).toHaveBeenCalledTimes(1)
+    expect(await actualQueue.isCleaningConsumablesSubmitQueued('cleaning-1')).toBe(false)
+    expect(queueDraft).toEqual(expect.objectContaining({
+      submit_id: originalSubmitId,
+      submit_status: 'draft',
+      pending_submit: false,
+      toilet_paper_mirror_checked_signature: null,
+      media: [expect.objectContaining({
+        media_id: 'completion-local-1',
+        local_uri: 'file:///retained-completion.jpg',
+      })],
+    }))
+  }).finally(() => {
+    jest.dontMock('../../lib/mediaCaptureIdentity')
+  })
 })
 
 test('已有远端照片时显示已上传同步', async () => {
@@ -528,4 +856,59 @@ test('厨房照片本地保存失败后解除拍照中状态', async () => {
   await waitFor(() => expect(ui.getByTestId('supplies-kitchen-photo-label').props.children).toBe('拍照'))
   expect(alertSpy).toHaveBeenCalled()
   alertSpy.mockRestore()
+})
+
+test('MZ-116 keeps both capture owners when an earlier queue read resolves during the second kitchen photo', async () => {
+  const storage = jest.requireMock('../../lib/storage')
+  const memory = new Map<string, string>()
+  storage.getJson.mockImplementation(async (key: string) => JSON.parse(memory.get(key) ?? 'null'))
+  storage.setJson.mockImplementation(async (key: string, value: unknown) => { memory.set(key, JSON.stringify(value)) })
+  const session = jest.requireActual<typeof import('../../lib/mediaCaptureIdentity')>('../../lib/mediaCaptureIdentity')
+  const real = jest.requireActual<typeof import('../../lib/cleaningConsumablesDraft')>('../../lib/cleaningConsumablesDraft')
+  const draft = jest.requireMock('../../lib/cleaningConsumablesDraft')
+  const picker = jest.requireMock('expo-image-picker')
+  const queue = jest.requireMock('../../lib/cleaningConsumablesSubmitQueue')
+  session.setMediaCaptureSession('cleaner-1', 'test-token')
+  draft.getCleaningConsumablesDraft.mockImplementation(real.getCleaningConsumablesDraft)
+  draft.setCleaningConsumablesDraft.mockImplementation(real.setCleaningConsumablesDraft)
+  const read = () => real.getCleaningConsumablesDraft('cleaning-1')
+  const ui = renderSuppliesForm()
+  try {
+    const button = await ui.findByTestId('supplies-kitchen-photo')
+    const capture = (uri: string) => {
+      picker.launchCameraAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri, mimeType: 'image/jpeg' }] })
+      draft.persistCompressedCleaningConsumablesPhoto.mockResolvedValueOnce({ localUri: uri, name: 'test.jpg', mimeType: 'image/jpeg' })
+      return fireEvent.press(button)
+    }
+    await act(async () => { await capture('file:///first.jpg') })
+    await waitFor(async () => expect((await read())?.media).toHaveLength(1))
+    const first = await read()
+    expect(first?.media[0].captured_by_user_id).toBe('cleaner-1')
+    const late = deferred<typeof first>()
+    draft.getCleaningConsumablesDraft.mockReturnValueOnce(late.promise)
+    const calls = queue.subscribeCleaningConsumablesSubmitQueue.mock.calls
+    calls[calls.length - 1][0]('cleaning-1')
+    await act(async () => {
+      await capture('file:///second.jpg')
+      late.resolve(first)
+      await late.promise
+    })
+    await waitFor(async () => expect((await read())?.media).toHaveLength(2))
+    session.setMediaCaptureSession('cleaner-1', 'test-next')
+    const restored = await read()
+    for (const uri of ['file:///first.jpg', 'file:///second.jpg']) {
+      const photo = restored?.media.find(item => item.local_uri === uri)
+      expect(photo).toBeDefined()
+      expect(photo?.captured_by_user_id).toBe('cleaner-1')
+      expect(restored?.photo_meta?.[uri]?.captured_by_user_id).toBe('cleaner-1')
+      session.assertMediaCaptureSession('test-next', photo?.captured_by_user_id || '')
+    }
+  } finally {
+    ui.unmount()
+    session.clearMediaCaptureSession()
+    draft.setCleaningConsumablesDraft.mockReset()
+    draft.getCleaningConsumablesDraft.mockReset()
+    storage.getJson.mockReset()
+    storage.setJson.mockReset()
+  }
 })

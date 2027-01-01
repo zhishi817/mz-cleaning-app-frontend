@@ -159,6 +159,40 @@ function normalizeDraftItems(list: ItemState[]): CleaningConsumablesDraftItem[] 
   }))
 }
 
+function isToiletPaperItem(item: Pick<ItemState, 'id' | 'label'>) {
+  const label = String(item.label || '').trim()
+  const id = String(item.id || '').trim().toLowerCase()
+  return label.includes('卷纸') || id.includes('toilet_paper') || id.includes('toiletpaper')
+}
+
+function toiletPaperMirrorCheckedSignature(taskId: string, list: ItemState[]) {
+  const shortages = list
+    .filter((item) => item.status === 'low' && isToiletPaperItem(item))
+    .map((item) => ({
+      id: String(item.id || '').trim().toLowerCase(),
+      label: String(item.label || '').trim(),
+      qty: Number(String(item.qty || '').trim()),
+    }))
+    .sort((left, right) => {
+      const leftKey = `${left.id}\u0000${left.label}`
+      const rightKey = `${right.id}\u0000${right.label}`
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0
+    })
+  if (!shortages.length) return null
+  return JSON.stringify({ task_id: String(taskId || '').trim(), shortages })
+}
+
+function reusableToiletPaperMirrorConfirmationSignature(draft: {
+  pending_submit?: boolean
+  submit_status?: CleaningConsumablesSubmitStatus
+  toilet_paper_mirror_checked_signature?: string | null
+} | null) {
+  if (!draft) return null
+  const status = draft.submit_status || (draft.pending_submit ? 'waiting_sync' : 'draft')
+  if (status === 'draft' || status === 'synced') return null
+  return String(draft.toilet_paper_mirror_checked_signature || '').trim() || null
+}
+
 function scenePhotoUrlsFrom(rawExtraPhotoUrls: any, sourceItems: any[]) {
   const next: Record<string, string | null> = {}
   if (rawExtraPhotoUrls && typeof rawExtraPhotoUrls === 'object') {
@@ -210,6 +244,7 @@ export default function SuppliesFormScreen(props: Props) {
   const [entryGateAttempt, setEntryGateAttempt] = useState(0)
   const [draftPhotoMeta, setDraftPhotoMeta] = useState<CleaningConsumablesPhotoMetaMap>({})
   const [draftSubmitStatus, setDraftSubmitStatus] = useState<CleaningConsumablesSubmitStatus>('draft')
+  const [toiletPaperMirrorConfirmationSignature, setToiletPaperMirrorConfirmationSignature] = useState<string | null>(null)
   const [scenePhotoTemplateVersion, setScenePhotoTemplateVersion] = useState<CleaningKitchenPhotoTemplateVersion>(CURRENT_KITCHEN_PHOTO_TEMPLATE_VERSION)
   const [showValidationIssue, setShowValidationIssue] = useState(false)
   const [heroExpanded, setHeroExpanded] = useState(true)
@@ -218,6 +253,7 @@ export default function SuppliesFormScreen(props: Props) {
   const suppliesCatalog = useSuppliesCatalogStore()
   const formDirtyRef = useRef(false)
   const draftHydratedRef = useRef(false)
+  const queueReadVersion = useRef(0)
   const draftWriteChainRef = useRef<Promise<unknown>>(Promise.resolve())
   const scrollRef = useRef<ScrollView | null>(null)
   const sectionOffsetsRef = useRef<Record<'checklist' | 'photos', number>>({ checklist: 0, photos: 0 })
@@ -315,6 +351,7 @@ export default function SuppliesFormScreen(props: Props) {
   }
 
   function rememberDraftPhoto(uri: string, meta: { name: string; mimeType: string; capturedAt: string; watermarkText: string }) {
+    queueReadVersion.current += 1
     setDraftPhotoMeta((prev) => ({
       ...prev,
       [uri]: {
@@ -328,6 +365,7 @@ export default function SuppliesFormScreen(props: Props) {
   }
 
   function dropDraftPhotoMeta(uri: string) {
+    queueReadVersion.current += 1
     setDraftPhotoMeta((prev) => {
       if (!prev[uri]) return prev
       const next = { ...prev }
@@ -362,6 +400,17 @@ export default function SuppliesFormScreen(props: Props) {
   function setItem(idx: number, patch: Partial<ItemState>) {
     if (readOnly) return
     markFormDirty()
+    const currentItem = items[idx]
+    const statusChanged = Object.prototype.hasOwnProperty.call(patch, 'status') && patch.status !== currentItem?.status
+    const quantityChanged = Object.prototype.hasOwnProperty.call(patch, 'qty')
+      && String(patch.qty || '').trim() !== String(currentItem?.qty || '').trim()
+    if (
+      currentItem
+      && isToiletPaperItem(currentItem)
+      && (statusChanged || quantityChanged)
+    ) {
+      setToiletPaperMirrorConfirmationSignature(null)
+    }
     setItems(prev => prev.map((x, i) => (i === idx ? { ...x, ...patch } : x)))
   }
 
@@ -391,6 +440,7 @@ export default function SuppliesFormScreen(props: Props) {
         if (hasLocalEntryEvidence) setEntryGateState('resolved')
         formDirtyRef.current = !!localDraft
         setDraftSubmitStatus(localDraft?.submit_status || (localDraft?.pending_submit ? 'waiting_sync' : 'draft'))
+        setToiletPaperMirrorConfirmationSignature(reusableToiletPaperMirrorConfirmationSignature(localDraft))
         setInitialRecordItems(Array.isArray(localDraft?.items) ? localDraft.items : Array.isArray(nextCachedRecord?.items) ? nextCachedRecord.items : [])
         setDraftPhotoMeta(localDraft?.photo_meta || {})
         const draftItems = Array.isArray(localDraft?.items) ? localDraft.items : []
@@ -440,6 +490,7 @@ export default function SuppliesFormScreen(props: Props) {
               setRemoteTvPhotoUrl(String(remoteById.get('remote_tv')?.photo_url || '').trim() || null)
               setDraftPhotoMeta({})
               setDraftSubmitStatus('draft')
+              setToiletPaperMirrorConfirmationSignature(null)
             }
           } catch {
             if (!cancelled && !hasLocalEntryEvidence) {
@@ -472,17 +523,23 @@ export default function SuppliesFormScreen(props: Props) {
 
   useEffect(() => {
     if (!cleaningTaskId) return
-    return subscribeCleaningConsumablesSubmitQueue((changedTaskId) => {
+    const unsubscribe = subscribeCleaningConsumablesSubmitQueue((changedTaskId) => {
       if (changedTaskId !== cleaningTaskId) return
+      // A newer notification or local photo edit supersedes this snapshot.
+      const version = ++queueReadVersion.current
       void getCleaningConsumablesDraft(cleaningTaskId).then((draft) => {
+        if (version !== queueReadVersion.current) return
         if (!draft) {
           formDirtyRef.current = false
           setDraftSubmitStatus('synced')
+          setToiletPaperMirrorConfirmationSignature(null)
           return
         }
         setDraftSubmitStatus(draft.submit_status)
-        setDraftPhotoMeta(draft.photo_meta || {})
+        setToiletPaperMirrorConfirmationSignature(reusableToiletPaperMirrorConfirmationSignature(draft))
         if (draft.submit_status !== 'draft' || !formDirtyRef.current) {
+          // Restore photo ownership only together with the corresponding URLs.
+          setDraftPhotoMeta(draft.photo_meta || {})
           setScenePhotoTemplateVersion(resolveCleaningKitchenPhotoTemplate(draft, draft.items || []))
           setItems((current) => applyExistingToItems(current, draft.items || []))
           setLivingRoomPhotoUrl(String(draft.living_room_photo_url || '').trim() || null)
@@ -492,7 +549,11 @@ export default function SuppliesFormScreen(props: Props) {
         }
       }).catch(() => {})
     })
-  }, [cleaningTaskId])
+    return () => {
+      queueReadVersion.current += 1
+      unsubscribe()
+    }
+  }, [cleaningTaskId, token, user?.id])
 
   useEffect(() => {
     if (!token) return
@@ -711,27 +772,34 @@ export default function SuppliesFormScreen(props: Props) {
   const validationIssue = showValidationIssue ? buildValidationIssue() : null
 
   async function confirmToiletPaperMirrorChecked() {
-    const needsConfirm = items.some((it) => {
-      if (it.status !== 'low') return false
-      const label = String(it.label || '').trim()
-      const id = String(it.id || '').trim().toLowerCase()
-      return label.includes('卷纸') || id.includes('toilet_paper') || id.includes('toiletpaper')
-    })
-    if (!needsConfirm) return true
-    return await new Promise<boolean>((resolve) => {
+    const signature = toiletPaperMirrorCheckedSignature(cleaningTaskId, items)
+    if (!signature) {
+      setToiletPaperMirrorConfirmationSignature(null)
+      return { confirmed: true, signature: null }
+    }
+    if (signature === toiletPaperMirrorConfirmationSignature) {
+      return { confirmed: true, signature }
+    }
+    return await new Promise<{ confirmed: boolean; signature: string | null }>((resolve) => {
       Alert.alert(
         '确认检查',
         '卷纸报不足前，请确认镜子后面是否已经检查。',
         [
-          { text: '取消', style: 'cancel', onPress: () => resolve(false) },
-          { text: '已检查', onPress: () => resolve(true) },
+          { text: '取消', style: 'cancel', onPress: () => resolve({ confirmed: false, signature: null }) },
+          {
+            text: '已检查',
+            onPress: () => {
+              setToiletPaperMirrorConfirmationSignature(signature)
+              resolve({ confirmed: true, signature })
+            },
+          },
         ],
-        { cancelable: true, onDismiss: () => resolve(false) },
+        { cancelable: true, onDismiss: () => resolve({ confirmed: false, signature: null }) },
       )
     })
   }
 
-  async function queueCurrentConsumablesSubmit(snapshot?: {
+  async function queueCurrentConsumablesSubmit(toiletPaperMirrorCheckedSignature: string | null, snapshot?: {
     items?: ItemState[]
     livingRoomPhotoUrl?: string | null
     remoteAcPhotoUrl?: string | null
@@ -750,6 +818,7 @@ export default function SuppliesFormScreen(props: Props) {
       property_code: propertyCode || null,
       pending_submit: true,
       submit_status: 'ready_to_submit',
+      toilet_paper_mirror_checked_signature: toiletPaperMirrorCheckedSignature,
       scene_photo_template_version: scenePhotoTemplateVersion,
       living_room_photo_url: String(nextLivingRoomPhotoUrl || '').trim() || null,
       remote_ac_photo_url: String(nextRemoteAcPhotoUrl || '').trim() || null,
@@ -776,18 +845,19 @@ export default function SuppliesFormScreen(props: Props) {
       focusValidationIssue(nextValidationIssue)
       return
     }
-    const mirrorChecked = await confirmToiletPaperMirrorChecked()
-    if (!mirrorChecked) return
+    const mirrorCheck = await confirmToiletPaperMirrorChecked()
+    if (!mirrorCheck.confirmed) return
     try {
       setShowValidationIssue(false)
       setSubmitting(true)
-      await queueCurrentConsumablesSubmit()
+      await queueCurrentConsumablesSubmit(mirrorCheck.signature)
       setDraftSubmitStatus('ready_to_submit')
       const result = await enqueueAndProcessCleaningConsumablesSubmit(token, String((user as any)?.username || (user as any)?.email || ''), cleaningTaskId)
       if (result.succeeded_task_ids.includes(cleaningTaskId)) {
         formDirtyRef.current = false
         setDraftSubmitStatus('synced')
         setDraftPhotoMeta({})
+        setToiletPaperMirrorConfirmationSignature(null)
         Alert.alert(t('common_ok'), hasExistingRecord ? '补品记录已更新' : '提交成功')
         props.navigation.goBack()
         return

@@ -37,6 +37,7 @@ export default function GuestLuggageCard(props: {
   accessSourceIds?: string[] | null
   showAcknowledge?: boolean
   showAcknowledgementSummary?: boolean
+  hideHeader?: boolean
   compact?: boolean
   onChanged?: (notice: GuestLuggageNotice) => void | Promise<void>
 }) {
@@ -62,15 +63,17 @@ export default function GuestLuggageCard(props: {
   return (
     <>
       <View style={[styles.card, props.compact ? styles.cardCompact : null]}>
-        <View style={styles.header}>
-          <View style={styles.iconWrap}>
-            <Ionicons name="warning" size={moderateScale(18)} color="#FFFFFF" />
+        {!props.hideHeader ? (
+          <View style={styles.header}>
+            <View style={styles.iconWrap}>
+              <Ionicons name="warning" size={moderateScale(18)} color="#FFFFFF" />
+            </View>
+            <View style={styles.headerText}>
+              <Text style={styles.title}>当天任务临时通知</Text>
+              <Text style={styles.subtitle}>请查看说明或照片，并按通知内容处理。</Text>
+            </View>
           </View>
-          <View style={styles.headerText}>
-            <Text style={styles.title}>当天任务临时通知</Text>
-            <Text style={styles.subtitle}>请查看说明或照片，并按通知内容处理。</Text>
-          </View>
-        </View>
+        ) : null}
 
         {notice.note ? <Text style={styles.note}>{notice.note}</Text> : null}
 

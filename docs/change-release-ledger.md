@@ -1,5 +1,225 @@
 # Change Release Ledger
 
+## CRL-20270101-001 — MZ-116 补品页保留新拍照片的拍摄人
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Request:** 仅处理同任务队列旧草稿回读迟到导致新拍摄元数据丢失。保留原有账号和会话保护。
+- **Outcome:** 本机组件候选通过开发自检，待固定 QA 独立复验。未确认员工现场触发条件，不修复历史缺失归属。
+
+### Implementation
+
+- 新通知、登记或移除本地照片、任务或会话变化及卸载使先前队列回读失效。有效回读沿用原状态处理，按照片 URL 的回显条件更新拍摄元数据。没有推断、改写或补录未知拍摄者。
+
+### Files / Areas
+
+- `src/screens/tasks/SuppliesFormScreen.tsx` — 补品页队列回读与本地照片编辑时序。
+- `src/screens/tasks/SuppliesFormScreen.test.tsx` — 原文件末尾追加一个同账号两张厨房照片与旧回读交错的组件回归。
+- `docs/change-release-ledger.md` — 本条开发记录。
+
+### Impact / Dependencies
+
+- 任务及通知共用此屏幕。无新增入口、接口或依赖，不改队列、草稿格式、摄影权限、上传及身份校验。纯合成账号、内存存储和模拟拍摄，无现场数据和外部写入。
+- 独立复验需关注删除、替换、切换任务与会话、卸载及有效同步通知。回退时按本单补丁还原屏幕的回读处理并按现行测试规范处理关联回归，保留追踪记录。无需数据迁移。
+
+### Validation
+
+- App Dev `407999163bd148030eff51bb1837e08fb773ef60` 独立无 Git 副本。开发证据 MZ-116/frontend-20270101T122308+1100，非台账 diff -ruN SHA-256 `e159ef35a0cc714963374368fd7b9cd388fd023bbf0596496c2741ca8489966d`。
+- 同一组件例在原屏幕读到空拍摄人，1 条失败 exit 1。候选 1/1，专项 53/53，Fast 167/167，Jest 全量 101 套 1193/1193，类型和按钮检查通过，lint 0 错误、1328 警告，均 exit 0。
+- 未测真实设备、相机、实际网络、现场数据。无 Git 范围审计、提交或发布授权。未暂存、提交、推送、部署或 OTA。
+
+### Release Attempts
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** `prepared`
+- **Untracked review:** `none`
+- `src/screens/tasks/SuppliesFormScreen.test.tsx` — SHA-256: `8f1b14f610f8261b833c13c723aaf2a96b304f925d1a10738e30eee586660a43`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `5a61301d144a8871955c592ada211706597cd8430f967a9184b69e2e4c12ecb3`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `878cc1d4084dddaa17ed93bd190ac9dbad36a1547e37b4f7fb0b59b6b66389c2`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `13ecac270c2c6375882a7f104a29a19ff0b651d8df8c9b6d7a12fadd7879ffb6`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `5e8793eb0efcf9bc36e3eeebe61d7edc5582faa1865f3506ef2ce1bc63544b2d`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `6dd2b6e20b04c12df591fc3ecbb81695a7c953b51df10d34c2a769b8b744500b`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `331d8e86212b8cb01d9c225611d9de8f1c5dd58c91a7c75b91e82ee6df7cd024`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `96d071c92223fec449c9624cd284b190a6ee03d2408c5f5fd8c85c7f36dd39c3`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `de814f237f4985a31ac826e55b569cdd020942b10859a86084848460e2ba5603`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `9ca9532e87fa67f17b78556542061d43ecf797c05094377d4b6380a0786b4ea3`
+
+## CRL-20261229-003 — MZ-196 新增任务用日历确认业务日期
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Request:** 新增任务手输错年仍会按错误日期查询。Miranda 2026-12-29 23:38 AEDT 同意日历选日和迁移一条旧测试的日期操作。DQM 分配 mobile/CRL-20261229-003，不新增 FR。
+- **Outcome:** 本地候选覆盖待同步入住、待同步退房和线下任务。固定 QA 独立组件专项通过。真机、真实后端与非当天任务页选日未验。
+
+### Implementation
+
+- 打开时沿用任务页已选业务日。日历内可跨月跨年，翻页、点选后取消或系统返回均不改表单，确认后才更新 YYYY-MM-DD。沿用 Melbourne 业务日、原查询范围和旧响应隔离。线下任务不查关联。
+- 仅迁移旧重放冲突用例的日期控件操作与锁定检查，保留请求防重复保护。另增一条跨年组件用例。
+
+### Files / Areas
+
+- `src/screens/tabs/TasksScreen.tsx` — 共用日期入口。文件 SHA-256 `a96fa6f8bddb103fce317289ec1d24a6de0d12cd3aefaeec9378b0380f9dd8f8`。
+- `src/screens/tabs/TasksScreen.test.tsx` — 上述两处测试范围。文件 SHA-256 `47e8925883f577561b366d26c9db50d9c7e0c03b7f8c069ec7bb10da2265ff85`。
+- `docs/change-release-ledger.md` — 本条记录。
+
+### Impact / Dependencies
+
+- 仅 App 任务页选日交互。入口、角色权限、提交字段、冲突锁、配对及离线规则不变。无新增依赖、数据库或跨仓变更。合成房源与模拟 API，无真实任务写入。补丁不含凭据、用户数据或构建产物。
+- 风险为小屏布局及原生键盘切换，真机和实际后端未验。回退可按本条范围还原日期入口及对应测试，保留台账追踪。
+
+### Validation
+
+- 本机 HEAD 与 origin/Dev 均为 `407999163bd148030eff51bb1837e08fb773ef60`。非台账补丁 SHA-256 `787371e4fdf522a5c710b4d3af00e2d5022f694e2be3cbdbfb72c1c59c824681`。技术状态 candidate，授权 not-selected，提交及发布 NOT VERIFIED。真实索引无暂存，未提交、推送或发版。
+- 开发证据 MZ-196/frontend-calendar-20261229T233939+1100。red.log 冷启动超时不计行为失败。red2.log 旧页点击后无日历，1 条失败 exit 1。green.log 与 finalUTC.log 各 1/1 exit 0，核取消、跨年请求、旧响应隔离、线下不查关联、模拟入住提交及忙锁。finalScreen.log 106/106。
+- 复用同基线同产品及测试字节的 Node 20.19.4 本机 finalCI.log，`npm run check:ci` exit 0，类型及按钮检查通过，lint 0 错误、1328 警告，Fast 167/167，全量 101 套 1193/1193。台账及临时索引检查另存本次证据。
+- 固定 QA 回执 MZ-196/qa-candidate-20261229T234800+1100/receipt.md，核对同一非台账补丁。首次超时不计，old2.log 点击后无日历 1 条失败 exit 1，new.log 跨年和重放冲突 2/2 exit 0，原用例只迁移交互且未放宽。临时组件诊断 edge.log 1/1 exit 0，三模式默认 2026-12-31，取消不改值或触发查询，入住 2027-01-02 忽略旧日结果，退房 01-03，线下 01-04 不查关联，返回入住按共享日期查询，改回 01-02 模拟创建一次，提交中日期锁有效。
+
+### Release Attempts
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** none. Exact scope prepared in a temporary index only. No real staging or release approval.
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `4971dbe506b7e36154bc7add21dc85363f710e238e16faf6a28b97c1e3fb99e1`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `9903185850e8f0412db3d13c3bbf1c2b072b3b211584bd8915e2ed5551377ed1`
+- `src/screens/tabs/TasksScreen.test.tsx` — SHA-256: `e7d37dcc231e06705aa9b370b8a770583b7b0c884013c01cd686ed77c567b65e`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `2dbc43f903abd4dae78d865541c53abf91beddcf40bb6a7928b47cab8b56b856`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `3a4a0ab367724b37c38b0f23e7f2d7a05926ac40c02db433b0f4c6da52fcf7da`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `5ee0a8815783f6906be20cc5ca48637fa6c4d62186b5263154c17fcc58a8bcc6`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `624172a3d1948e2c23b0502ba85b7905b12f2fce295eb66dfe3a2b066d7c4c03`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `6709fb02d519a92662fbffbfbcba8a2417da098d6d03f5675d2812f460f01652`
+- `src/screens/tabs/TasksScreen.tsx` — SHA-256: `cb88abda4e5008178e4dfb49361af3be0e661a42b83cb9378ec8e72563664cf2`
+
+## CRL-20261229-001 — MZ-022 inspection draft lookup feedback
+
+- **Repository:** `mobile`
+- **Status:** in-progress
+- **Request:** Give inspectors immediate feedback and a safe retry when the initial batch lookup stalls or rejects.
+- **Outcome:** Lock the submit button on press. Report a failed read or a ten-second lookup timeout and allow a manual retry. Ignore late lookup completion.
+
+### Implementation
+
+- Guard the initial lookup before validation. Stop expired reads before legacy ID migration, source binding or screen updates. An already dispatched compatibility write must settle before a submit retry reads the queue. Leave validation, media, permissions, sync and cleanup rules intact.
+
+### Files / Areas
+
+- `src/screens/tasks/InspectionPanelScreen.tsx` — button feedback and lookup lifetime.
+- `src/lib/inspectionPanelSubmitQueue.ts` — optional cancellation checks for legacy reads.
+- `src/screens/tasks/InspectionPanelSubmitFeedback.test.tsx` — one synthetic button regression.
+- `docs/change-release-ledger.md` — local tracking.
+
+### Impact / Dependencies
+
+- No API, schema, dependency, permission or navigation change. Synthetic data only, no secrets or production access. Revert the three App files together to roll back. No independent diagnosis of device or photo loss.
+
+### Validation
+
+- App 407999163bd148030eff51bb1837e08fb773ef60. Development check:ci exit 0, 1193/1193 Jest cases. Fixed QA R7 verified the original four-file patch db047545f75481cce4029ecd178184123eb6919290212985d4237e34f85f5ff8 before this ledger-only update. Evidence under MZ-022/qa-feedback-r7-20261229T163333+1100 (receipt.md, old.log, new.log, diagnostic.log).
+- Old component with the same test failed 1/1 at line 242 (loading false, exit 1). Candidate focused tests passed 73/73 across six suites (exit 0). Separate synthetic diagnostics passed 5/5 (exit 0), covering immediate busy feedback, missing-photo validation, rejection, timeout, retry and late read/write handling. Storage and downstream effects were simulated. No candidate device, native persistence or network verification. Oscar's incident, photo loss and R5 upload failure remain unresolved.
+- Earlier real-index gate qa-gate-20261229T163701+1100/precommit.md was blocked (exit 1). Formal gate and independent release review remain pending. No commit, push or OTA.
+
+### Staged Commit Scope
+
+- **Repository:** mobile
+- **Status:** prepared (four-path scope only, verified from the frozen patch in a disposable index against HEAD, real index empty)
+- **Untracked review:** Sole untracked path `src/screens/tasks/InspectionPanelSubmitFeedback.test.tsx`, SHA-256 `520ebca08062b8dcbeb070ea97281a09afcf94edbeedd56e5c550e25bb263b0b`. One new synthetic component case, entire file in one addition hunk. No other test changes.
+- Only the four paths in Files / Areas apply. The ledger itself is excluded from the non-ledger hunk hashes below.
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `0444008d6cf625c63c5ddd7f5d761359f839aece5851e324ac98161e67ec9c62`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `057d0532d9e0872c69cc8c53eaa7f8e18873eb0ee55a82ef6e50b04769bbbc9f`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `29b3f9fa14849aa984578329613f9ec09927352381fde13aa74501d303944004`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `3c32bdfdac752603b6a040ee5257eb1658f6a0b2121f2b642f28c7ee2a13dcab`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `3cf1b733b5a067846a6ffbfa292023315d7434d3b11dd75b92da75ca79c718a0`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `4c26ff4909049acddd5c81195e2738ec7c38ab70f7b4f7fb2758aaf083284828`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `4dc0da99c8a821a3a4ba3c69ff2cd2922326943fa180a379c5f2010df4311384`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `5b1ed5dc989ea39baee16049cf430c79b0f20329838d4de34a7daa475524a6fb`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `b446d9fac1e781da45aba8d95e70e0e9b81b8ce347607b3755aa06dcb2f66dc2`
+- `src/lib/inspectionPanelSubmitQueue.ts` — SHA-256: `d62b3c307930f98db8801278e50af0c496cc5b0fa8fdd6d2a893459718083321`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `01f238cfb108f72443ba63c6f4ae976049cfeed3cbee3a4d8428257cc5abd767`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `25ea7e4a42ab6a3f1392dfa085b70e58ca0d6f7da8f5fbb3b41389985959c69d`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `7393dc27fdd27561570b1b374f1d3ef4432be5a7ea06a61e285fc4e4181ab558`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `73d7d04f6a0d83122a0ae9398ed3b6f388732e268f0560baea8b570e661f6579`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `73fb304c2f16b86115f8dcbe85538a5cb9805efbf420292a1c3dac2c2d20a452`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `759cd4000e21e37fc5d67d36a71ec287ce934f1ab74966eb81a44c9a37eea81b`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `7930761d3afc287b87e34ebaa0c9fd085c413bbc69b1f5ef91d19338ffa2f61c`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `bef82ef42cded68912f86c1c9e42a606137f3b67b9419e720ce2bd67dd7253ad`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `d3a6bf70de4ffa01dfe8c67919723d2af3435a4208e786f8977f44cf4b4d7c2d`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `d854c0071ed91922e08309edfe168de4d07b89a299975be23105986e322fc56c`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `e4c9e9c2cb818616a4cf71b1190d681d76291c4eac22e7ff1a81a8caf01ee273`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `f37abd2dec25cf679e3ef5b9e18f51482d467d246f1339504fec5c67c49ede13`
+- `src/screens/tasks/InspectionPanelScreen.tsx` — SHA-256: `fd56e1461b6b6de08f7ed0badf40a8454dd81a09c82332810d614052e85128de`
+- `src/screens/tasks/InspectionPanelSubmitFeedback.test.tsx` — SHA-256: `0ddbf819bb5fd8d99b6be992b9f05f57c69d04bd6d0520f8b3723f50f6803aa8`
+
+### Release Attempts
+
+- None.
+
+## CRL-20261220-001 — MZ-085 show the manager-history temporary notice once
+
+- **Repository:** `mobile`
+- **Status:** fixed QA independently verified; local commit not selected
+- **Board:** MZ-085
+- **Updated:** 2026-12-20 (Melbourne)
+- **Base:** `origin/Dev@407999163bd148030eff51bb1837e08fb773ef60`
+- **Request:** In a read-only completed task history detail, keep the already-correct upper work-record card and show the same lower temporary notice and its photo only once.
+- **Outcome:** The read-only history keeps one lower canonical notice card with its note, one photo preview path and acknowledgement summary. The disabled editor projection of the same note and photo is omitted. The editable current-task path is unchanged.
+
+### Implementation
+
+- Root cause: the API and fixed synthetic fixture provide one `guest_luggage` object, but `ManagerDailyTaskScreen` projected it twice in read-only history: once through the disabled editor fields and photo list, then again through the real `GuestLuggageCard`.
+- Keep the existing lower section label and hide only the duplicated editor projection for read-only work records. The canonical real card retains the note, media identity/preview and acknowledgement summary; its duplicate inner header is suppressed only when the screen already supplies that label.
+- Leave the upper `WorkRecordReadOnlyInfo` call with `showGuestLuggage={false}` unchanged. Leave current editable notice creation/removal, API input, roles, media authorization and acknowledgement writes unchanged.
+
+### Files / Areas
+
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — read-only history chooses the one canonical lower projection.
+- `src/components/GuestLuggageCard.tsx` — optional header suppression for the labelled history container; default behavior unchanged.
+- `src/screens/tasks/ManagerDailyTaskScreen.mz085.test.tsx` — one real-screen regression with the real notice card, one synthetic input, one note/photo, preview and acknowledgement checks.
+- `docs/change-release-ledger.md` — this local candidate record.
+
+### Impact / Dependencies
+
+- App display only. No API, database, upload, permission, role, task-state, dependency, native configuration or production-data change.
+- Function map M05 remains accurate: the entry, read-only history flow, media preview and acknowledgement meaning are unchanged; this candidate only removes a duplicate projection within the existing detail.
+- Manifest and lock file are byte-identical to the fixed QA environment. Existing dependencies are reused without install.
+
+### Validation
+
+- Exact new regression on the old source: FAIL (1/1), because the real screen rendered two lower notification headings before the duplicate note/photo assertions could complete.
+- Exact new regression on the candidate: PASS (1/1).
+- Related manager-history and notice-card scope: PASS, 4 suites / 46 tests.
+- Full `npm run check:ci`: PASS (exit 0). Ledger range audit 57/57; ledger coverage 4/4; TypeScript PASS; ESLint 0 errors with 1,328 existing warnings; button audit PASS; fast suite 8 suites / 167 tests; complete suite 102 suites / 1,193 tests.
+- Independent fixed QA verified the exact three non-ledger behavior files on 2026-12-20: the new regression passed 1/1, the related four suites passed 46/46, and the iPhone 17 simulator showed no notice in the upper work record and exactly one lower title, note and photo while preserving preview and acknowledgement behavior. The later ledger-only evidence update is not independently release-reviewed.
+- Protected-flow evidence covers the unchanged synthetic API payload, normal history entry, photo preview open/close and return to the same detail/list. No notification/deep-link route changed; notification/deep-link entry, App-resume cached re-entry and editable-task simulator behavior were not exercised and are not claimed.
+- Temporary-index formal pre-commit gate after the ledger evidence update: PASS (exit 0), with the four selected paths, all 10 non-ledger hunks matched, no unexpected or missing hunk, and no unselected or untracked path in that temporary candidate. This is not commit authorization or an independent release review.
+
+### Risks / Release Notes
+
+- Independent fixed QA confirmed the exact history entry, upper-card non-duplication, one lower note/photo, preview open/close and acknowledgement summary on the candidate. Android emulator, physical iPhone/Android, independent native build, OTA, weak network and an editable-task simulator sample remain unverified.
+- Rollback is the exact reverse of the three non-ledger behavior files in this CRL, including removal of the new regression; there is no data, schema, dependency, native or deployment migration to reverse.
+- Sensitive-data review of the exact outbound diff found no URL, environment file, credential, token, cookie, private key, database URL or production payload. The only pattern matches were the explicit `production-data` exclusion in this CRL and the existing test mock name `previewCleaningTaskPasswordAuthority`.
+- Local candidate only: not staged in the real index, committed, pushed, merged, deployed or released by OTA. The user authorized only this CRL evidence/scope update and a temporary-index pre-commit gate rerun; no commit was selected and no release attempt or independent release-review decision is recorded.
+
+### Release Attempts
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** prepared
+- **Untracked review:** the only candidate untracked file is the selected new regression `src/screens/tasks/ManagerDailyTaskScreen.mz085.test.tsx`; no other untracked path is selected or present in the temporary-index candidate.
+- `src/components/GuestLuggageCard.tsx` — SHA-256: `46ef9784d3158b9e5e85af7ef8dbf94d290c9b8bbf5d3b0887e0cde74967aac4`
+- `src/components/GuestLuggageCard.tsx` — SHA-256: `dde73ac9624fe41104ea9449e74fb93e8475b717ade7c5147fb2b040a3dddbd2`
+- `src/components/GuestLuggageCard.tsx` — SHA-256: `e481ff521360ab78d08f4122c8f929a7ea13c0f34bd9478eb7287f1b4949b5eb`
+- `src/screens/tasks/ManagerDailyTaskScreen.mz085.test.tsx` — SHA-256: `19363f5d0b3ed7baa80dc0d7a61ab14b83c1ba94f053daf3d0cbbf18a7c88bca`
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — SHA-256: `049c0599ff10e4d45fd38ba381298aeee4cf1627fe653abf25e3b4315bba6691`
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — SHA-256: `32b83ce7848de8156a8089b8948b0b9d5a7fd28e30b6f236cb9e6736458ce321`
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — SHA-256: `3e42397b4c6342ea034963c4461e934b01c21fdd964ddc3fdb648dcee849e936`
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — SHA-256: `543d49b6ea21cc989e180cdae214188a74fe0e18476658ddacdba95cee8e33d9`
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — SHA-256: `54a4d8c6432e10169e7ba8437b9dbde98a2d710803d91c38ac67867c6d259ae6`
+- `src/screens/tasks/ManagerDailyTaskScreen.tsx` — SHA-256: `79d9bb32b4e137fc2a76546f26622fb994e8943d4152e69487f1b36d0d96b2b0`
+
 ## CRL-20261205-002 — MZ-150 show the admin nickname in Contacts only
 
 - **Repository:** `mobile`
@@ -19446,6 +19666,99 @@
 - Unverified delivery scope: actual R2/login, full app/physical iOS/Android camera/gallery, video playback, production and OTA not run.
 - Cross-repository dependency verification: exact companion root content `d172429185d6e30fc26df333a98bde7d5dfc75d1`; both content fingerprints, actual paired full/source contracts, canonical CRL bindings and independent reviews are available. Read-only paired exact-range verifier must validate both committed heads before push; original raw reports retained without rewriting their NOT VERIFIED result.
 - Supplemental native verification: final mobile modules iOS simulator 13/13 PASS (116 identity/timezone/native AsyncStorage9 plus118 native downloader cache/account isolation4 against local HTTP fixture). Final118 real-PG native pair could not start due exhausted SysV shared-memory slots; mmap did not resolve. No unknown segments deleted or system settings changed. Previous25-case118 report is historical only and is not counted as this integration rerun. Actual R2/login, full app UI, physical/Android camera/gallery and video playback remain not run.
+## CRL-20261219-001 — MZ-185 缺卷纸确认在同一草稿重试时复用
+
+- **Repository:** `mobile`
+- **Status:** verified local third-rework candidate; focused developer self-check, full local gate, fixed-QA focused regression, fixed-QA iPhone 17 simulator normal-path acceptance, exact pre-commit scope gate, and final independent two-axis review passed with no P0/P1; user commit authorization remains `not-selected`; not committed, pushed, merged, deployed, or released
+- **Request:** For the cleaning supplies form, keep one valid “镜后已检查” confirmation bound to the same cleaning task and unchanged toilet-paper shortage items while a draft remains pending synchronization. Manual retry and reopening that same pending submission must not ask again; a shortage status or quantity change must require confirmation again; pressing the already-selected same value must not invent a change. After a submission succeeds, any retained photo draft starts a new confirmation lifecycle and must not reuse the old confirmation. Cancel/dismiss must not enqueue submission. Preserve upload, authorization, retained media, retry, and business-save contracts. Record but do not change the unrelated mixed status wording.
+
+### Implementation
+
+- Derive a stable local confirmation signature from the cleaning task ID plus the sorted low-stock toilet-paper item identity, label, and shortage quantity.
+- Persist that signature only in the existing per-task local consumables draft at the confirmed submission boundary. Hydrate it on screen reopen and queue updates; pass it through the existing draft write before the unchanged submit queue runs. Ordinary form autosave neither writes the signature nor runs because the signature state changed, so a late `draft` write cannot overwrite the result-uncertain submission lifecycle. It is not added to an API payload.
+- Reuse a matching signature only while the same draft is in a pending/failed/blocked submission lifecycle. A `draft` or `synced` record never hydrates a reusable confirmation, even if an older field remains after interrupted cleanup.
+- Clear the persisted signature in every queue success exit, including a retained consumables/completion-photo draft and a stale `synced` draft, without removing or changing retained media. Clear it on a real toilet-paper status/quantity change, draft disappearance, or no toilet-paper shortage; pressing the already-selected same status/quantity does not invalidate it. Cancel and dialog dismissal still return before any queue write.
+- The retained-photo success exit is fail-closed: clearing the signature and changing the retained draft to `draft` must persist before the queue can dequeue or report success. A thrown or null local write leaves the existing draft/queue recoverable; because `consumables_business_saved` and the original submit ID remain in the draft, recovery skips a second server save and completes only the local finalization.
+- Keep upload execution, payloads, media privacy, validation, roles, navigation, and business-save behavior unchanged. Historical `mobile/CRL-20260801-009` was not restored or copied.
+
+### Files / Areas
+
+- `src/lib/cleaningConsumablesDraft.ts` — optional local-only confirmation signature normalization and patch-preservation/clearing semantics.
+- `src/lib/cleaningConsumablesSubmitQueue.ts` — clear only the confirmation signature at successful queue lifecycle exits while preserving retained photo media and all existing save/upload state; require the retained-draft local finalization to succeed before dequeue/success.
+- `src/screens/tasks/SuppliesFormScreen.tsx` — task/item signature calculation, pending-lifecycle hydration, real-change invalidation, reuse at the existing confirmation boundary, and separation of confirmed-submit metadata from ordinary draft autosave.
+- `src/screens/tasks/SuppliesFormScreen.test.tsx` — the only new test; the same synthetic flow covers all prior confirmation/retry boundaries and now drives the actual queue through one controlled retained-draft local-finalization failure plus recovery, asserting no false success/dequeue, preserved media/submit ID, one server save only, and successful local completion on recovery.
+- `docs/change-release-ledger.md` — this candidate record only.
+
+### Impact / Dependencies
+
+- Mobile-only local candidate based on `407999163bd148030eff51bb1837e08fb773ef60`, branch `codex/mz185-app-dec19`, workspace `~/Documents/Codex/active/mz185-app-dec19/mobile`.
+- No Root/backend/database/schema/API/permission dependency and no production data access. The signature is task-scoped local draft metadata and does not change the consumables upload/business payload.
+- Feature-regression map impact: no new business flow or map entry. This narrows the existing supplies-submit retry confirmation behavior while preserving the established upload/retry and cancel boundaries.
+- Dependency state: Ops receipt `~/Documents/MZ 验收记录/MZ-185/ops-dependency-readonly-reuse-20261219T133735+1100/mz185-MZ065-App依赖只读复用回执.md` confirms byte-identical package/lock, Node `v20.19.4 arm64`, and a MZ-185-owned APFS copy-on-write `node_modules`; no install, lifecycle script, or network download. All test caches and temporary output remain under the MZ-185 workspace.
+
+### Validation / Evidence
+
+- Read-only root-cause trace: the baseline common `onSubmit()` called the mirror confirmation on every retry, while the draft type/normalizer had no confirmation identity. The existing 45 focused checks reported by DQM do not exercise this repeat-confirmation path.
+- Fixed-QA simulator receipt `~/Documents/MZ 验收记录/MZ-185/qa-rework-simulator-20261219T1445+1100/mz185-生命周期返工模拟器独立复验.md`: superseded rework candidate NO-GO `2/2`. With changed shortage quantity, the fixture committed the business save and terminated the response; the same-page retry repeated the mirror confirmation. Unchanged-quantity response-loss control passed `1/1`; successful completion followed by a fresh submission correctly required a new confirmation, and cancel wrote nothing. Those passing boundaries remain required.
+- Final fixed-QA receipt `~/Documents/MZ 验收记录/MZ-185/qa-rework2-20261219T1505+1100/mz185-第二次返工独立复验.md` (SHA-256 `c87bd9a3c7f59340da4f378fcbf26b19a00b1e63fff6585217ffca5846c8240a`) binds the exact non-ledger patch `022fb13338942b2c4951eb9196728b87c53a99b858f4b68ea36b1a9ba50052a2`. The same focused regression passed `1/1`. On an iPhone 17 simulator with Expo Go 54 and the loopback-only synthetic fixture, changed-shortage response-loss/retry passed `2/2`, the unchanged-shortage control passed `1/1`, a successful submission followed by reopening and a new submission required confirmation again, and cancel left fixture state byte-for-byte unchanged. The retained original photo reference and `继续拍照 (1)` count were present after reopen, but the synthetic thumbnail did not render; photo rendering and upload are not passed by this evidence.
+- Read-only entry-path review found that both `TasksStack` and `NoticesStack` declare the same `SuppliesForm` route parameters and render the same `SuppliesFormScreen`; notification task routing therefore reaches the same draft hydration and retry implementation rather than a second code path. This is static entry-path evidence, not a separate notification/deep-link simulator run.
+- Final independent spec review found a P1 in `src/lib/cleaningConsumablesSubmitQueue.ts`: the retained-draft success exit catches and discards failure of the local write that clears `toilet_paper_mirror_checked_signature` and changes the draft to `draft`, then still dequeues and reports success. If that local write fails, a stale `ready_to_submit` draft and confirmation signature can remain and be reused after reopen, contrary to the required “successful submission starts a new confirmation lifecycle” guarantee. The current focused and simulator evidence did not inject this local persistence failure.
+- Operations final review receipt `~/Documents/MZ 验收记录/MZ-185/ops-final-crl-20261219T152044+1100/mz185-最终CRL证据与本地提交技术结论.md` records this P1 and its `NO-GO / BLOCKED` conclusion for the superseded second-rework candidate. The same single test now controls one failure at that exact retained-draft finalization write. Against the superseded queue code it exits `1`: expected `{ processed: 0, remaining: 1, succeeded_task_ids: [] }`, received false success `{ processed: 1, remaining: 0, succeeded_task_ids: ['cleaning-1'] }`. With the fail-closed change it exits `0`, `1/1`; the first attempt keeps the queue, photo media, original submit ID, `consumables_business_saved: true`, and confirmation signature, while recovery clears the signature, changes the retained draft to `draft`, dequeues, and leaves the server submit call count at one.
+- Operations read-only third-rework precheck confirms that the retained-draft finalization now awaits verified draft persistence before queue success/dequeue, and `updateCleaningConsumablesDraft` preserves the current `draft_id`, `queue_item_id`, and `submit_id` while incrementing the revision. A thrown or null finalization reaches the existing failure path; the controlled regression asserts one server save only and the original submit ID on recovery. Queue status-update/dequeue persistence still uses the repository's pre-existing catch-and-continue behavior and was not changed or newly accepted by this candidate; this is a distinct residual queue-housekeeping boundary, not evidence that the third-rework simulator scenarios passed.
+- Fixed-QA third-rework receipt `~/Documents/MZ 验收记录/MZ-185/qa-rework3-20261219T153804+1100/mz185-第三次返工独立复验.md` (SHA-256 `8ccff32000dce06a1732b9381142549011b444ca0a8a0b75c52d3cd3abad0f2a`) binds the exact non-ledger patch `ff69870c31d875fb44ddeb37947e6dc77fe8d3a465afbe17a56603e760c02966`. The same controlled failure/recovery regression passes `1/1` with the real queue module: a thrown local retained-draft finalization keeps processed `0`, remaining `1`, no succeeded task, original photo/submit ID/queue and `consumables_business_saved: true`; recovery clears the signature and dequeues with the server submit call count still one. The complete screen test file passes `19/19`. This local persistence failure was injected only in Jest using synthetic storage; neither the HTTP fixture nor the simulator can inject the device-storage write failure, and the null-return branch was not separately dynamically exercised.
+- On the exact third-rework candidate, fixed QA's iPhone 17 simulator normal path passed `1/1`; changed-shortage response-loss/retry passed `2/2`; unchanged-shortage response-loss control passed `1/1`; after success a reopened same-value new submission required confirmation again, and cancel caused no save, receipt, or replay. The original synthetic photo reference and `继续拍照 (1)` remained, but the thumbnail still failed to render and there were zero new uploads. API and Metro were loopback-only and were stopped with both ports clear.
+- Final independent two-axis review of the exact third-rework non-ledger patch found no P0/P1 on either Standards or Spec and no Spec P2. It confirmed fail-closed retained-draft persistence, preserved draft/queue/submit IDs and photo reference, one server save across recovery, no API/payload/permission/upload scope expansion, and the stated simulator/physical-device limitations. Standards recorded one non-blocking Fowler P2: the single MZ-185 test is long and repeats render/confirm/submit flows; helper extraction should be a separate future cleanup, not scope growth in this fix.
+- Regression seam: the same single `src/screens/tasks/SuppliesFormScreen.test.tsx` test drives the actual screen/Alert boundaries and the real queue implementation for local-finalization failure/recovery. Exact original source `407999163bd148030eff51bb1837e08fb773ef60` plus the earlier test: exit `1`, because the original queue write has no confirmation signature. The superseded first candidate plus the earlier test: exit `1`, expected confirmation count `4`, received `3` after success retained the photo draft and reopen reused the old signature. The final expanded same test against the first rework candidate: exit `1`, expected confirmation count `6`, received `7` on changed-quantity response-loss retry. The superseded second-rework candidate fails the new local-finalization negative control above. Current third-rework candidate: exit `0`, `1/1` MZ-185 test passed.
+- Related supplies/queue/template suites: exit `0`, `3/3` suites and `51/51` tests. The entire `SuppliesFormScreen.test.tsx` file passes `19/19`. Standalone TypeScript: exit `0` with no diagnostics. Full third-rework `npm run check:ci`: exit `0`, ledger range audit `57/57`, ledger coverage `5/5`, TypeScript/lint/button/fast checks passed, and Jest `101/101` suites / `1193/1193` tests passed in `75.74 s`. The run emitted existing lint and React `act(...)` warnings but no failed checks.
+- Static scope: one new `test(...)` only (`18` baseline to `19` candidate); no existing test modified and no second test added. Final third-rework `git diff --check`: exit `0`; ledger audit covers all `5/5` modified tracked paths.
+- Candidate SHA-256: `src/lib/cleaningConsumablesDraft.ts` `dd555f70882d32b77782bed3985a7e13f5510a646d8afdd218be0f65c2107762`; `src/lib/cleaningConsumablesSubmitQueue.ts` `be5d47c514dc2e3d6946679966519dd6f95b2cd07cbb48744b321672b6ad03b2`; `src/screens/tasks/SuppliesFormScreen.tsx` `20d4d47c449be522e31b37f1d347282aa45b8a2ad377a14d769ae3770cc6323a`; `src/screens/tasks/SuppliesFormScreen.test.tsx` `103771bc5e6943a8f35b262a0d739417c30de31afc22e139e178b92df895584b`.
+- Fixed-QA iPhone 17 simulator acceptance now binds the exact third-rework candidate only for the normal confirmation/retry scenarios above. Device-local storage finalization failure is supported by the controlled automatic regression, not by simulator fault injection. iPhone physical device, Android physical device/emulator, new photo capture/upload, thumbnail rendering, real weak network, native build, EAS, OTA, and production integration: not run or not passed.
+
+### Risk / Rollback / Sensitive Data
+
+- Main risks are stale confirmation reuse after success and premature confirmation loss while a changed-quantity submission result is uncertain. The signature is task/shortage-bound, real status/quantity changes invalidate it before confirmation, ordinary draft autosave cannot carry the newly confirmed signature, and the retained-draft exit now reports success only after the local lifecycle reset persists. Fixed QA independently bound the exact third-rework code/test fingerprint in automatic failure/recovery checks and iPhone 17 simulator normal paths. Device-storage failure was not injected on the simulator; thumbnail rendering, new photo capture/upload, both physical-device platforms, real weak network, and production remain outside the verified scope.
+- Rollback is to omit/revert only the four source/test changes and this CRL entry. Existing drafts tolerate the optional field and require no migration or data cleanup.
+- Synthetic `TEST-1` task and local `file:///` fixture values only. No credentials, environment files, customer media, device logs, production APIs, or production records were read or written.
+- Git state: five modified tracked paths, unstaged, no untracked files, no commit/push/merge/release.
+
+### Staged Commit Scope
+
+- **Repository:** `mobile`
+- **Status:** `prepared`
+- **Untracked review:** `none`
+- `src/lib/cleaningConsumablesDraft.ts` — SHA-256: `608a0bda1c09676ca5f1cd1bc7e39b5fa3e5b8c6a262a19bf325b2650f6bd291`
+- `src/lib/cleaningConsumablesDraft.ts` — SHA-256: `7c0f255ac31c80733ad41c116934dd59c168f745de716e8abb7b1f6de4d513b1`
+- `src/lib/cleaningConsumablesDraft.ts` — SHA-256: `863145ed716fdba68c282a491b2ea22d887f803dd3ba14adea038a810ae2999f`
+- `src/lib/cleaningConsumablesDraft.ts` — SHA-256: `be649c5fb33982838e7e194d83e095e7f20b2d8d7de259a9804ed653be89a35a`
+- `src/lib/cleaningConsumablesSubmitQueue.ts` — SHA-256: `1e44066bceca9b7883b182d85f00e3a789928537b8f10c34b43a3609bc8e9787`
+- `src/lib/cleaningConsumablesSubmitQueue.ts` — SHA-256: `4766e1d17328ae009f7c7c74ff0718c4bd061aa93ccf93c70880e9ee86afef88`
+- `src/lib/cleaningConsumablesSubmitQueue.ts` — SHA-256: `440232009c93a602fc8daf9b2b9c589346c2dca42a98e9e4320ce989c3c239c6`
+- `src/lib/cleaningConsumablesSubmitQueue.ts` — SHA-256: `760fe2d5c17d52ce5ba87589d4aaccfb1340d7fb21b6be1c8e0f7cc98dab3eca`
+- `src/lib/cleaningConsumablesSubmitQueue.ts` — SHA-256: `f49d5cd784963ed83593aeb30294c262c3baba2c670c5d3971d6b0b90cfa7387`
+- `src/screens/tasks/SuppliesFormScreen.test.tsx` — SHA-256: `10ab9d028625e840c45322cd637aa900731e377787778065abdb2081f7b9eb20`
+- `src/screens/tasks/SuppliesFormScreen.test.tsx` — SHA-256: `3291ee54061162258443b29736956141a32442bdfc238e196f06f4fe574451ef`
+- `src/screens/tasks/SuppliesFormScreen.test.tsx` — SHA-256: `6860eb3182bfac63318fa19493b3eaec8a451ec0fce26de5af16154c727b855c`
+- `src/screens/tasks/SuppliesFormScreen.test.tsx` — SHA-256: `8ad1188da86ff9add626fbbd52f9ee850b95ec65294df2ccdb816a22756a1a97`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `4ecaf51c7c46183fa5ccece95ab43b2faef388afc9ac085b705d5443805d479b`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `5e7695bc966aa52d60ffa4dc209ef986aca47e6ce19abf97fc31c8034d331253`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `10693f8d152bdb8673b0dafd506752da42b18cb149c0ab33a27b9644b7ca785d`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `ca80be5cb5c8dcab1f694f05e3609bb8b9c835402f3ebb1684f6e2e52fbefbad`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `68a59a8739c9dda6ea587a176a0fd8876f3a030d3c06151a0f730cf3aa3d7f07`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `2febca07da42208066854098c31562ac65f6383f09f93c95554f621e8d1188f2`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `04c5f84f405561a7a2a792241f401a7807ce028ff2b08737e5c3498e8aa0ba9f`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `5f1654f4ae529aa1369d9274f00e261711cc53e4b63fc53260acace486e4c01f`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `360882288c24639bac4f632e50f845302f3714576fd84ad32cc533ae640112a0`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `78c5458a9a9e9dab9ecdd9d16fcbb998f5125bead5701e76f69c13610201b847`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `1f19b6e7ca5438993ec90bdd7e54c34bf426d58fe193677f0be2fc7fc798e6ce`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `6dd2b6e20b04c12df591fc3ecbb81695a7c953b51df10d34c2a769b8b744500b`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `a9d786f7f748853d60173c5597accb7d5660c7fa8c07b678d09095f9377ff27a`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `c6758440a5efcb58de2fc9c181cbabace7dee91450fbc13b4eebb51a27aa1439`
+- `src/screens/tasks/SuppliesFormScreen.tsx` — SHA-256: `1f136d8dabad16cb8ddb80caf2a3106febd34932786af137be2fd94114e45802`
+
+### Release Attempts
+
+- None yet. Technical state is `verified`, and the technical action conclusion for the exact local commit scope is `GO`; however user authorization is `not-selected`, so the candidate is not `commit-ready` and no actual local commit is authorized. This record does not authorize or claim push, merge, deployment, OTA, or production release.
+
 ## CRL-20261112-002 — MZ116 capture-account watermarks and isolated offline media
 - **Repository:** `mobile`
 - **Status:** candidate; selected for integrated commit/push; final CI and independent review pending

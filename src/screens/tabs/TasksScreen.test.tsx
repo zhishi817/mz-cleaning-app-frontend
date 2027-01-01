@@ -1925,13 +1925,17 @@ test('manual create replay conflict freezes the original request instead of rota
     expect(String(originalRequestId || '')).toMatch(/^[0-9a-f-]{36}$/i)
     expect(ui.getByTestId('quick-create-submit').props.accessibilityState?.disabled).toBe(true)
     expect(ui.getByLabelText('quick-create-property').props.editable).toBe(false)
-    expect(ui.getByLabelText('quick-create-date').props.editable).toBe(false)
+    const lockedDate = ui.getByLabelText('quick-create-date')
+    expect(lockedDate.props.accessibilityState.disabled).toBe(true)
+    const frozenDay = lockedDate.props.accessibilityValue.text
     expect(ui.getByLabelText('quick-create-guest-note').props.editable).toBe(false)
 
     // Even a synthetic change event (which a real disabled native field cannot
     // emit) must not clear the freeze or rotate into a second semantic attempt.
     fireEvent.changeText(ui.getByLabelText('quick-create-property'), 'FIXTURE-PROP-REPLAY-002')
-    fireEvent.changeText(ui.getByLabelText('quick-create-date'), '2026-11-05')
+    fireEvent.press(lockedDate)
+    expect(ui.queryByTestId('quick-calendar')).toBeNull()
+    expect(ui.getByLabelText('quick-create-date').props.accessibilityValue.text).toBe(frozenDay)
     await waitFor(() => expect(ui.getByTestId('quick-create-replay-conflict')).toBeTruthy())
     expect(ui.getByTestId('quick-create-submit').props.accessibilityState?.disabled).toBe(true)
     fireEvent.press(ui.getByTestId('quick-create-submit'))
@@ -5180,5 +5184,87 @@ test('assigned and review follow-ups show distinct issue titles before their car
     snapshot.items.splice(0, snapshot.items.length, ...previous)
     mockAuthState.user = previousUser
     Object.assign(mockRoleState, previousRoles)
+  }
+})
+
+test('MZ-196 quick create confirms a calendar day across years and ignores stale links', async () => {
+  const api = jest.requireMock('../../lib/api')
+  const previousUser = mockAuthState.user
+  const previousRoleState = { ...mockRoleState }
+  mockAuthState.user = { id: 'admin-1', username: 'admin-user', role: 'admin', roles: ['admin'] }
+  mockRoleState.canSwitchTaskMode = false
+  mockRoleState.isTaskManagerUser = true
+  const listPropertiesMock = api.listCleaningAppPropertyCodes as jest.Mock
+  const listCandidatesMock = api.listManualCheckinLinkCandidates as jest.Mock
+  const createManualMock = api.createManualCleaningTask as jest.Mock
+  const checkout = api.listManualCheckoutLinkCandidates as jest.Mock
+  const property = { id: 'TEST-196', code: 'TEST-CALENDAR' }
+  listPropertiesMock.mockReset().mockResolvedValue([property])
+  checkout.mockReset().mockResolvedValue([])
+  let release!: (items: unknown[]) => void
+  const pending = new Promise<unknown[]>(resolve => { release = resolve })
+  listCandidatesMock.mockReset().mockResolvedValueOnce(pending).mockResolvedValue([])
+  createManualMock.mockReset().mockImplementation(() => new Promise(() => {}))
+  const TasksScreen = jest.requireActual('./TasksScreen').default
+  const ui = render(
+    <I18nProvider>
+      <TasksScreen navigation={{ navigate: jest.fn(), addListener: jest.fn(() => () => {}) }}
+        route={{ key: 'tasks-calendar', name: 'TasksList' }} />
+    </I18nProvider>,
+  )
+  const date = () => ui.getByLabelText('quick-create-date')
+  const press = (id: string) => fireEvent.press(ui.getByTestId(id))
+  const pick = (day: string, months = 0, cancel = false) => {
+    fireEvent.press(date())
+    expect(ui.queryByTestId('quick-calendar')).toBeTruthy()
+    for (let i = 0; i < months; i++) press('quick-calendar-next')
+    press('quick-calendar-' + day)
+    press(cancel ? 'quick-calendar-cancel' : 'quick-calendar-confirm')
+  }
+  try {
+    fireEvent.press(await ui.findByTestId('quick-create-open'))
+    await waitFor(() => expect(listPropertiesMock).toHaveBeenCalled())
+    fireEvent.changeText(ui.getByLabelText('quick-create-property'), property.code)
+    await waitFor(() => expect(listCandidatesMock.mock.calls[0]?.[1]).toMatchObject({
+      property_id: property.id, task_date: mockTodayKey,
+    }))
+    pick('2027-01-02', 3, true)
+    expect(date().props.accessibilityValue.text).toBe(mockTodayKey)
+    expect(listCandidatesMock).toHaveBeenCalledTimes(1)
+    pick('2027-01-02', 3)
+    await ui.findByTestId('quick-create-link-empty')
+    expect(listCandidatesMock.mock.calls[1][1]).toMatchObject({ property_id: property.id, task_date: '2027-01-02' })
+    await act(async () => {
+      release([{ id: 'TEST-OLD', property_id: property.id, task_date: mockTodayKey, status: 'pending', checkout_time: '10am' }])
+      await pending
+    })
+    expect(ui.queryByLabelText('关联退房任务-TEST-OLD')).toBeNull()
+    expect(ui.getByTestId('quick-create-link-empty')).toBeTruthy()
+    fireEvent.press(ui.getByText('待同步退房'))
+    pick('2027-01-03')
+    await waitFor(() => expect(checkout.mock.calls[checkout.mock.calls.length - 1]?.[1]).toMatchObject({
+      property_id: property.id, task_date: '2027-01-03',
+    }))
+    fireEvent.press(ui.getByText('线下任务'))
+    const requests = checkout.mock.calls.length
+    pick('2027-01-04')
+    expect(date().props.accessibilityValue.text).toBe('2027-01-04')
+    expect(checkout).toHaveBeenCalledTimes(requests)
+    expect(listCandidatesMock).toHaveBeenCalledTimes(2)
+    fireEvent.press(ui.getByText('待同步入住'))
+    pick('2027-01-02')
+    await ui.findByTestId('quick-create-link-empty')
+    press('quick-create-submit')
+    await waitFor(() => expect(createManualMock).toHaveBeenCalledTimes(1))
+    expect(createManualMock.mock.calls[0][1]).toMatchObject({
+      create_mode: 'checkin', property_id: property.id, task_date: '2027-01-02',
+    })
+    expect(date().props.accessibilityState.disabled).toBe(true)
+  } finally {
+    ui.unmount()
+    for (const mock of [listCandidatesMock, checkout, listPropertiesMock]) mock.mockReset().mockResolvedValue([])
+    createManualMock.mockReset()
+    mockAuthState.user = previousUser
+    Object.assign(mockRoleState, previousRoleState)
   }
 })

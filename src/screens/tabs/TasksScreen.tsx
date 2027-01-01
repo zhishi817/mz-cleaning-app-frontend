@@ -704,6 +704,60 @@ function hasMobileExecutor(task: WorkTaskItem) {
   return !!String((task as any).cleaner_id || (task as any).inspector_id || task.assignee_id || '').trim()
 }
 
+function QuickCreateCalendar({ value, onCancel, onConfirm }: {
+  value: string
+  onCancel: () => void
+  onConfirm: (day: string) => void
+}) {
+  const [day, setDay] = useState(value)
+  const [month, setMonth] = useState(() => parseYmd(value))
+  const year = month.getFullYear()
+  const index = month.getMonth()
+  const start = startOfWeekMonday(new Date(year, index, 1))
+  return (
+    <ScrollView testID="quick-calendar" keyboardShouldPersistTaps="handled">
+      <View style={styles.monthNavRow}>
+        <Pressable testID="quick-calendar-prev" accessibilityRole="button" style={styles.monthNavBtn} onPress={() => setMonth(new Date(year, index - 1, 1))}>
+          <Text style={styles.monthNavBtnText}>上月</Text>
+        </Pressable>
+        <Text style={styles.monthTitle}>{year}年{index + 1}月</Text>
+        <Pressable testID="quick-calendar-next" accessibilityRole="button" style={styles.monthNavBtn} onPress={() => setMonth(new Date(year, index + 1, 1))}>
+          <Text style={styles.monthNavBtnText}>下月</Text>
+        </Pressable>
+      </View>
+      <View style={styles.monthHeader}>
+        {['一', '二', '三', '四', '五', '六', '日'].map(label => (
+          <Text key={label} style={styles.monthHeaderText}>{label}</Text>
+        ))}
+      </View>
+      <View style={styles.monthGrid}>
+        {Array.from({ length: 42 }, (_, offset) => {
+          const date = addDays(start, offset)
+          const key = ymd(date)
+          if (date.getMonth() !== index) return <View key={key} style={styles.monthCell} />
+          const selected = key === day
+          return (
+            <Pressable key={key} testID={'quick-calendar-' + key} accessibilityLabel={key} accessibilityRole="button"
+              accessibilityState={{ selected }} style={styles.monthCell} onPress={() => setDay(key)}>
+              <View style={[styles.monthCellInner, { minHeight: 36 }, selected && styles.monthCellSelected]}>
+                <Text style={[styles.monthDay, selected && styles.monthDaySelected]}>{date.getDate()}</Text>
+              </View>
+            </Pressable>
+          )
+        })}
+      </View>
+      <View style={styles.createModeRow}>
+        <Pressable testID="quick-calendar-cancel" accessibilityRole="button" style={styles.createModeBtn} onPress={onCancel}>
+          <Text style={styles.createModeText}>取消</Text>
+        </Pressable>
+        <Pressable testID="quick-calendar-confirm" accessibilityRole="button" style={[styles.createModeBtn, styles.createModeBtnOn]} onPress={() => onConfirm(day)}>
+          <Text style={[styles.createModeText, styles.createModeTextOn]}>确认 {day}</Text>
+        </Pressable>
+      </View>
+    </ScrollView>
+  )
+}
+
 export default function TasksScreen(props: Props) {
   const { status, user, token } = useAuth()
   const { locale, t } = useI18n()
@@ -762,6 +816,7 @@ export default function TasksScreen(props: Props) {
   const [quickCreateMode, setQuickCreateMode] = useState<QuickCreateMode>('checkin')
   const [quickCreateBusy, setQuickCreateBusy] = useState(false)
   const [quickCreateProperty, setQuickCreateProperty] = useState('')
+  const [calendarOpen, setCalendarOpen] = useState(false)
   const [quickCreateDate, setQuickCreateDate] = useState(() => taskBusinessDateKey())
   const [quickCreateTime, setQuickCreateTime] = useState('3pm')
   const [quickCreateOldCode, setQuickCreateOldCode] = useState('')
@@ -3518,7 +3573,7 @@ function showBanner(title: string, message: string) {
           </View>
         </Modal>
 
-        <Modal visible={quickCreateOpen} transparent animationType="fade" onRequestClose={closeQuickCreate}>
+        <Modal visible={quickCreateOpen} transparent animationType="fade" onRequestClose={calendarOpen ? () => setCalendarOpen(false) : closeQuickCreate}>
           <KeyboardAvoidingView
             testID="quick-create-keyboard-avoider"
             style={styles.modalBackdrop}
@@ -3526,6 +3581,17 @@ function showBanner(title: string, message: string) {
           >
             <Pressable testID="quick-create-dismiss-keyboard-backdrop" accessible={false} style={StyleSheet.absoluteFill} onPress={Keyboard.dismiss} />
             <View testID="quick-create-modal-card" style={styles.createTaskModal}>
+              {calendarOpen ? (
+                <QuickCreateCalendar
+                  value={quickCreateDate}
+                  onCancel={() => setCalendarOpen(false)}
+                  onConfirm={day => {
+                    if (!quickCreateInteractionLocked) setQuickCreateDate(day)
+                    setCalendarOpen(false)
+                  }}
+                />
+              ) : (
+              <>
               <View style={styles.transferHeader}>
                 <Text style={styles.transferTitle}>新增任务</Text>
                 <View style={styles.createHeaderActions}>
@@ -3583,7 +3649,20 @@ function showBanner(title: string, message: string) {
               >
                 <View testID="quick-create-field-date" style={styles.createField} onLayout={(event) => handleQuickCreateFieldLayout('date', event)}>
                   <Text style={styles.createLabel}>日期</Text>
-                  <TextInput {...quickCreateFocusHandlers('date')} accessibilityLabel="quick-create-date" value={quickCreateDate} onChangeText={setQuickCreateDate} editable={!quickCreateInteractionLocked} style={styles.createInput} placeholder="YYYY-MM-DD" placeholderTextColor="#9CA3AF" returnKeyType="done" submitBehavior="blurAndSubmit" onSubmitEditing={Keyboard.dismiss} />
+                  <Pressable
+                    accessibilityLabel="quick-create-date"
+                    accessibilityRole="button"
+                    accessibilityValue={{ text: quickCreateDate }}
+                    disabled={quickCreateInteractionLocked}
+                    onPress={() => {
+                      Keyboard.dismiss()
+                      setCalendarOpen(true)
+                    }}
+                    style={[styles.createInput, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                  >
+                    <Text style={styles.monthTitle}>{quickCreateDate}</Text>
+                    <Ionicons name="calendar-outline" size={moderateScale(18)} color="#111827" />
+                  </Pressable>
                 </View>
                 {quickCreateMode === 'offline' ? (
                   <View style={styles.createField}>
@@ -3871,6 +3950,8 @@ function showBanner(title: string, message: string) {
                   原请求可能已经成功，已停止再次新增并刷新任务列表。请先关闭窗口核对原任务；不要直接换请求重复创建。
                 </Text>
               ) : null}
+              </>
+              )}
             </View>
           </KeyboardAvoidingView>
         </Modal>

@@ -364,8 +364,18 @@ function normalizeQueueItem(raw: any): InspectionPanelSubmitQueueItem | null {
   }
 }
 
-async function loadQueue() {
+// A timed-out lookup can abandon a read, but not a legacy write already
+// dispatched to storage. A submit retry must read after that write settles.
+const lookupWrites = new Set<Promise<void>>()
+
+async function loadQueue(signal?: AbortSignal) {
+  if (signal && lookupWrites.size) {
+    await Promise.all(lookupWrites)
+    if (signal.aborted) throw new Error('Draft lookup cancelled')
+  }
   const raw = await getJson<any[]>(STORAGE_KEY)
+  // An expired submit lookup must not migrate a stale snapshot on retry.
+  if (signal?.aborted) throw new Error('Draft lookup cancelled')
   if (!Array.isArray(raw)) return []
   let migrated = false
   const items = raw.map((rawItem) => {
@@ -373,20 +383,24 @@ async function loadQueue() {
     if (item && cleanText(rawItem?.submit_id) !== item.submit_id) migrated = true
     return item
   }).filter(Boolean) as InspectionPanelSubmitQueueItem[]
-  if (migrated) {
-    await setJson(STORAGE_KEY, items)
-    emit()
-  }
+  if (migrated) await saveQueue(items, signal)
   return items
 }
 
-async function saveQueue(items: InspectionPanelSubmitQueueItem[]) {
-  await setJson(STORAGE_KEY, items)
-  emit()
+async function saveQueue(items: InspectionPanelSubmitQueueItem[], signal?: AbortSignal) {
+  const write = setJson(STORAGE_KEY, items)
+  if (signal) lookupWrites.add(write)
+  try {
+    await write
+    emit()
+  } finally {
+    if (signal) lookupWrites.delete(write)
+  }
 }
 
-async function updateQueueItem(taskId: string, updater: (item: InspectionPanelSubmitQueueItem | null) => InspectionPanelSubmitQueueItem | null) {
-  const items = await loadQueue()
+async function updateQueueItem(taskId: string, updater: (item: InspectionPanelSubmitQueueItem | null) => InspectionPanelSubmitQueueItem | null, signal?: AbortSignal) {
+  const items = await loadQueue(signal)
+  if (signal?.aborted) throw new Error('Draft lookup cancelled')
   const idx = items.findIndex((item) => item.task_id === cleanText(taskId))
   const current = idx >= 0 ? items[idx] : null
   const next = updater(current)
@@ -405,7 +419,7 @@ async function updateQueueItem(taskId: string, updater: (item: InspectionPanelSu
     items.push(next)
     changed = true
   }
-  if (changed) await saveQueue(items)
+  if (changed) await saveQueue(items, signal)
   return next
 }
 
@@ -1023,6 +1037,7 @@ function inspectionPanelBatchMatchesProperty(
  * closed so a different inspection round cannot be borrowed silently.
  */
 export async function resolveInspectionPanelBatch(params: {
+  signal?: AbortSignal
   task_id: string
   cleaning_task_id?: string | null
   property_id?: string | null
@@ -1031,7 +1046,7 @@ export async function resolveInspectionPanelBatch(params: {
   const taskId = cleanText(params.task_id)
   const sourceId = cleanText(params.cleaning_task_id)
   if (!taskId) return { item: null, matched_by: 'none', ambiguous_count: 0 }
-  const items = await loadQueue()
+  const items = await loadQueue(params.signal)
   const exact = items.find((item) => item.task_id === taskId) || null
   if (exact) {
     const exactSourceId = cleanText(exact.cleaning_task_id || exact.snapshot.cleaning_task_id)
@@ -1101,6 +1116,7 @@ export async function saveInspectionPanelDraftBatch(params: {
 }
 
 export async function bindInspectionPanelCleaningTaskId(params: {
+  signal?: AbortSignal
   task_id: string
   cleaning_task_id: string
   property_id?: string | null
@@ -1154,7 +1170,7 @@ export async function bindInspectionPanelCleaningTaskId(params: {
       } : current.steps,
       last_error: null,
     }
-  })
+  }, params.signal)
 }
 
 export async function supplementDeepCleaningBatchExecutor(params: {
