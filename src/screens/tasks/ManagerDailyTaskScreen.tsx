@@ -1514,90 +1514,95 @@ export default function ManagerDailyTaskScreen(props: Props) {
             <Text style={styles.sectionTitle}>当天任务临时通知</Text>
             {!canEditLuggage ? <Text style={styles.mutedSmall}>仅当天任务可编辑</Text> : null}
           </View>
-          <Text style={styles.luggageWarning}>用于发布仅与当天任务有关的临时事项。保存后会醒目通知相关清洁和检查人员。</Text>
-          <TextInput
-            value={luggageNote}
-            onChangeText={(value) => setLuggageNote(value.slice(0, 1500))}
-            editable={canEditLuggage && !luggageSaving}
-            style={[styles.input, styles.textarea, !canEditLuggage ? styles.inputDisabled : null]}
-            placeholder="通知说明（可选），例如：客人物品放在客厅，请勿移动"
-            placeholderTextColor="#9CA3AF"
-            multiline
-          />
-          <View style={styles.luggagePhotos}>
-            {luggagePhotoItems.map((photo, index) => (
-              <View key={`${photo.remoteReference}-${index}`} style={styles.luggagePhotoItem}>
-                <CleaningMediaImage
-                  token={token}
-                  localUri={photo.localUri}
-                  remoteReference={photo.remoteReference}
-                  guestLuggageId={photo.guestLuggageId}
-                  style={styles.luggagePhoto}
-                />
-                {canEditLuggage ? (
-                  <Pressable
-                    onPress={() => {
-                      setLuggagePhotoUrls((prev) => prev.filter((_, itemIndex) => itemIndex !== index))
-                      setLuggageLocalPreviewByUrl((prev) => {
-                        const next = { ...prev }
-                        delete next[photo.remoteReference]
-                        return next
-                      })
-                    }}
-                    style={({ pressed }) => [styles.luggageRemovePhoto, pressed ? styles.pressed : null]}
-                  >
-                    <Ionicons name="close-circle" size={moderateScale(22)} color="#DC2626" />
-                  </Pressable>
-                ) : null}
+          {!workRecordReadOnly ? (
+            <>
+              <Text style={styles.luggageWarning}>用于发布仅与当天任务有关的临时事项。保存后会醒目通知相关清洁和检查人员。</Text>
+              <TextInput
+                value={luggageNote}
+                onChangeText={(value) => setLuggageNote(value.slice(0, 1500))}
+                editable={canEditLuggage && !luggageSaving}
+                style={[styles.input, styles.textarea, !canEditLuggage ? styles.inputDisabled : null]}
+                placeholder="通知说明（可选），例如：客人物品放在客厅，请勿移动"
+                placeholderTextColor="#9CA3AF"
+                multiline
+              />
+              <View style={styles.luggagePhotos}>
+                {luggagePhotoItems.map((photo, index) => (
+                  <View key={`${photo.remoteReference}-${index}`} style={styles.luggagePhotoItem}>
+                    <CleaningMediaImage
+                      token={token}
+                      localUri={photo.localUri}
+                      remoteReference={photo.remoteReference}
+                      guestLuggageId={photo.guestLuggageId}
+                      style={styles.luggagePhoto}
+                    />
+                    {canEditLuggage ? (
+                      <Pressable
+                        onPress={() => {
+                          setLuggagePhotoUrls((prev) => prev.filter((_, itemIndex) => itemIndex !== index))
+                          setLuggageLocalPreviewByUrl((prev) => {
+                            const next = { ...prev }
+                            delete next[photo.remoteReference]
+                            return next
+                          })
+                        }}
+                        style={({ pressed }) => [styles.luggageRemovePhoto, pressed ? styles.pressed : null]}
+                      >
+                        <Ionicons name="close-circle" size={moderateScale(22)} color="#DC2626" />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
-          {canEditLuggage && luggagePhotoUrls.length < 3 ? (
-            <View style={styles.row2Compact}>
-              <Pressable
-                onPress={() => addLuggagePhotos('camera')}
-                disabled={luggageUploading || luggageSaving}
-                style={({ pressed }) => [styles.grayBtnFull, styles.luggageAddButton, pressed ? styles.pressed : null]}
-              >
-                <Text style={styles.grayText}>{luggageUploading ? '上传中...' : '拍照'}</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => addLuggagePhotos('library')}
-                disabled={luggageUploading || luggageSaving}
-                style={({ pressed }) => [styles.grayBtnFull, styles.luggageAddButton, pressed ? styles.pressed : null]}
-              >
-                <Text style={styles.grayText}>从相册选择</Text>
-              </Pressable>
-            </View>
-          ) : null}
-          <Text style={styles.mutedSmall}>{`已选择 ${luggagePhotoUrls.length}/3 张，照片可选。`}</Text>
-          {canEditLuggage ? (
-            <View style={styles.luggageActions}>
-              <Pressable
-                onPress={saveLuggage}
-                disabled={luggageSaving || luggageUploading || (!luggageNote.trim() && !luggagePhotoUrls.length)}
-                style={({ pressed }) => [styles.primaryBtnFull, luggageSaving || luggageUploading || (!luggageNote.trim() && !luggagePhotoUrls.length) ? styles.primaryBtnDisabled : null, pressed ? styles.pressed : null]}
-              >
-                <Text style={styles.primaryText}>{luggageSaving ? '保存中...' : '保存并通知'}</Text>
-              </Pressable>
-              {(task as any)?.guest_luggage?.id ? (
-                <Pressable
-                  onPress={() => Alert.alert('确认移除？', '移除后执行人员将不再看到此临时通知。', [
-                    { text: '取消', style: 'cancel' },
-                    { text: '移除', style: 'destructive', onPress: removeLuggage },
-                  ])}
-                  disabled={luggageSaving}
-                  style={({ pressed }) => [styles.grayBtnFull, pressed ? styles.pressed : null]}
-                >
-                  <Text style={[styles.grayText, { color: '#DC2626' }]}>移除提醒</Text>
-                </Pressable>
+              {canEditLuggage && luggagePhotoUrls.length < 3 ? (
+                <View style={styles.row2Compact}>
+                  <Pressable
+                    onPress={() => addLuggagePhotos('camera')}
+                    disabled={luggageUploading || luggageSaving}
+                    style={({ pressed }) => [styles.grayBtnFull, styles.luggageAddButton, pressed ? styles.pressed : null]}
+                  >
+                    <Text style={styles.grayText}>{luggageUploading ? '上传中...' : '拍照'}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => addLuggagePhotos('library')}
+                    disabled={luggageUploading || luggageSaving}
+                    style={({ pressed }) => [styles.grayBtnFull, styles.luggageAddButton, pressed ? styles.pressed : null]}
+                  >
+                    <Text style={styles.grayText}>从相册选择</Text>
+                  </Pressable>
+                </View>
               ) : null}
-            </View>
+              <Text style={styles.mutedSmall}>{`已选择 ${luggagePhotoUrls.length}/3 张，照片可选。`}</Text>
+              {canEditLuggage ? (
+                <View style={styles.luggageActions}>
+                  <Pressable
+                    onPress={saveLuggage}
+                    disabled={luggageSaving || luggageUploading || (!luggageNote.trim() && !luggagePhotoUrls.length)}
+                    style={({ pressed }) => [styles.primaryBtnFull, luggageSaving || luggageUploading || (!luggageNote.trim() && !luggagePhotoUrls.length) ? styles.primaryBtnDisabled : null, pressed ? styles.pressed : null]}
+                  >
+                    <Text style={styles.primaryText}>{luggageSaving ? '保存中...' : '保存并通知'}</Text>
+                  </Pressable>
+                  {(task as any)?.guest_luggage?.id ? (
+                    <Pressable
+                      onPress={() => Alert.alert('确认移除？', '移除后执行人员将不再看到此临时通知。', [
+                        { text: '取消', style: 'cancel' },
+                        { text: '移除', style: 'destructive', onPress: removeLuggage },
+                      ])}
+                      disabled={luggageSaving}
+                      style={({ pressed }) => [styles.grayBtnFull, pressed ? styles.pressed : null]}
+                    >
+                      <Text style={[styles.grayText, { color: '#DC2626' }]}>移除提醒</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+            </>
           ) : null}
           <GuestLuggageCard
             notice={(task as any)?.guest_luggage || null}
             token={token}
             showAcknowledgementSummary
+            hideHeader={workRecordReadOnly}
             compact
           />
         </View>

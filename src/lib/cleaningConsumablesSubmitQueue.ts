@@ -471,6 +471,10 @@ export async function processCleaningConsumablesSubmitQueue(token: string, usern
         continue
       }
       if (draft.submit_status === 'synced') {
+        await updateCleaningConsumablesDraft(item.task_id, (current) => ({
+          ...current,
+          toilet_paper_mirror_checked_signature: null,
+        })).catch(() => null)
         await dequeueCleaningConsumablesSubmit(item.task_id)
         continue
       }
@@ -537,7 +541,7 @@ export async function processCleaningConsumablesSubmitQueue(token: string, usern
         // copies later; deleting here makes an already-rendered Android
         // thumbnail disappear immediately after a successful upload.
         if (retainDraftForConsumables || retainCompletionDraft) {
-          await updateCleaningConsumablesDraft(item.task_id, (current) => ({
+          const finalizedDraft = await updateCleaningConsumablesDraft(item.task_id, (current) => ({
             ...current,
             media: current.media.filter((media) => (
               (retainDraftForConsumables && media.media_kind !== 'completion_photo')
@@ -545,12 +549,14 @@ export async function processCleaningConsumablesSubmitQueue(token: string, usern
             )),
             completion_submit_enabled: retainCompletionDraft || retainDraftForConsumables ? false : current.completion_submit_enabled,
             completion_business_saved: retainCompletionDraft || retainDraftForConsumables ? false : current.completion_business_saved,
+            toilet_paper_mirror_checked_signature: null,
             submit_status: 'draft',
             pending_submit: false,
             last_error_code: null,
             last_error_message: null,
             next_retry_at: null,
-          })).catch(() => null)
+          }))
+          if (!finalizedDraft) throw new Error('本地草稿写入校验失败，请保留照片后重试')
           await updateQueueItem(item.task_id, { status: 'synced', next_retry_at: null }).catch(() => null)
           await dequeueCleaningConsumablesSubmit(item.task_id).catch(() => null)
           succeededTaskIds.push(item.task_id)
@@ -559,6 +565,7 @@ export async function processCleaningConsumablesSubmitQueue(token: string, usern
         }
         await updateCleaningConsumablesDraft(item.task_id, (current) => ({
           ...current,
+          toilet_paper_mirror_checked_signature: null,
           submit_status: 'synced',
           pending_submit: false,
           last_error_code: null,

@@ -78,6 +78,7 @@ export type CleaningConsumablesDraft = {
   last_error_message?: string | null
   retry_count?: number
   next_retry_at?: string | null
+  toilet_paper_mirror_checked_signature?: string | null
   scene_photo_template_version?: CleaningKitchenPhotoTemplateVersion
   living_room_photo_url?: string | null
   remote_ac_photo_url?: string | null
@@ -395,6 +396,7 @@ function normalizeDraft(taskId: string, raw: any): CleaningConsumablesDraft | nu
     last_error_message: cleanText(raw.last_error_message) || null,
     retry_count: Number.isFinite(Number(raw.retry_count)) ? Number(raw.retry_count) : 0,
     next_retry_at: cleanText(raw.next_retry_at) || null,
+    toilet_paper_mirror_checked_signature: cleanText(raw.toilet_paper_mirror_checked_signature) || null,
     scene_photo_template_version: normalizeScenePhotoTemplateVersion(raw.scene_photo_template_version),
     living_room_photo_url: cleanText(raw.living_room_photo_url) || null,
     remote_ac_photo_url: cleanText(raw.remote_ac_photo_url) || null,
@@ -448,6 +450,7 @@ function buildDraft(taskId: string, patch: CleaningConsumablesDraftPatch, curren
   const hasConsumablesSavedPatch = Object.prototype.hasOwnProperty.call(patch, 'consumables_business_saved')
   const hasRestockSavedPatch = Object.prototype.hasOwnProperty.call(patch, 'restock_business_saved')
   const hasCompletionSavedPatch = Object.prototype.hasOwnProperty.call(patch, 'completion_business_saved')
+  const hasToiletPaperMirrorCheckedSignaturePatch = Object.prototype.hasOwnProperty.call(patch, 'toilet_paper_mirror_checked_signature')
   const media = hasMediaPatch
     ? normalizedPatch.media
     : mergeMediaWithLegacy(current?.media || [], normalizedPatch, current?.submit_status || 'draft')
@@ -468,6 +471,9 @@ function buildDraft(taskId: string, patch: CleaningConsumablesDraftPatch, curren
     consumables_business_saved: hasConsumablesSavedPatch ? normalizedPatch.consumables_business_saved : current?.consumables_business_saved ?? normalizedPatch.consumables_business_saved,
     restock_business_saved: hasRestockSavedPatch ? normalizedPatch.restock_business_saved : current?.restock_business_saved ?? normalizedPatch.restock_business_saved,
     completion_business_saved: hasCompletionSavedPatch ? normalizedPatch.completion_business_saved : current?.completion_business_saved ?? normalizedPatch.completion_business_saved,
+    toilet_paper_mirror_checked_signature: hasToiletPaperMirrorCheckedSignaturePatch
+      ? normalizedPatch.toilet_paper_mirror_checked_signature
+      : current?.toilet_paper_mirror_checked_signature || normalizedPatch.toilet_paper_mirror_checked_signature,
     draft_id: cleanText(patch.draft_id) || current?.draft_id || normalizedPatch.draft_id,
     queue_item_id: cleanText(patch.queue_item_id) || current?.queue_item_id || normalizedPatch.queue_item_id,
     submit_id: cleanText(patch.submit_id) || current?.submit_id || normalizedPatch.submit_id,

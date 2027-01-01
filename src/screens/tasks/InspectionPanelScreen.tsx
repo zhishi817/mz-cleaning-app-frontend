@@ -404,6 +404,7 @@ export default function InspectionPanelScreen(props: Props) {
   const suppliesCatalog = useSuppliesCatalogStore()
   const [, bumpTasksVersion] = useState(0)
   const [loading, setLoading] = useState(true)
+  const submitInFlight = useRef(false)
   const [submitting, setSubmitting] = useState(false)
   const [savingRoomPhotos, setSavingRoomPhotos] = useState(false)
   const [roomPhotosSavedAt, setRoomPhotosSavedAt] = useState<string | null>(null)
@@ -536,31 +537,37 @@ export default function InspectionPanelScreen(props: Props) {
   const propertyId = cleanText(task?.property_id || task?.property?.id)
   const propertyCode = cleanText(task?.property?.code)
   const propertyAddr = cleanText(task?.property?.address)
-  const resolveCurrentBatchResolution = useCallback(async () => {
+  const resolveCurrentBatchResolution = useCallback(async (signal?: AbortSignal) => {
     if (!task?.id) return { item: null, matched_by: 'none' as const, ambiguous_count: 0 }
     let resolution = await resolveInspectionPanelBatch({
+      signal,
       task_id: task.id,
       cleaning_task_id: cleaningTaskId,
       property_id: propertyId,
       property_code: propertyCode,
     })
+    if (signal?.aborted) return resolution
     const resolvedSourceId = cleanText(
       resolution.item?.cleaning_task_id || resolution.item?.snapshot.cleaning_task_id,
     )
     if (resolution.item && !resolvedSourceId && cleaningTaskId) {
       await bindInspectionPanelCleaningTaskId({
+        signal,
         task_id: resolution.item.task_id,
         cleaning_task_id: cleaningTaskId,
         property_id: propertyId,
         property_code: propertyCode,
       })
+      if (signal?.aborted) return resolution
       resolution = await resolveInspectionPanelBatch({
+        signal,
         task_id: task.id,
         cleaning_task_id: cleaningTaskId,
         property_id: propertyId,
         property_code: propertyCode,
       })
     }
+    if (signal?.aborted) return resolution
     setBatchLookupIssue(
       resolution.matched_by === 'ambiguous' || resolution.matched_by === 'conflict'
         ? resolution.matched_by
@@ -1194,16 +1201,42 @@ export default function InspectionPanelScreen(props: Props) {
       Alert.alert('暂不可提交检查', '请先等待清洁提交补品记录和房源照片，清洁完成后刷新任务再提交检查。')
       return
     }
-    const currentBatch = await resolveCurrentBatch()
+    if (submitInFlight.current || submitting) return
+    submitInFlight.current = true
+    setSubmitting(true)
+    try {
+      const controller = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let currentBatch: InspectionPanelSubmitQueueItem | null
+      try {
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort()
+            reject(new Error('Draft lookup timed out'))
+          }, 10_000)
+        })
+        currentBatch = (await Promise.race([resolveCurrentBatchResolution(controller.signal), timeout])).item
+      } catch {
+        Alert.alert(controller.signal.aborted ? '读取草稿超时' : '读取草稿失败', '本次未提交，请重试。')
+        return
+      } finally {
+        clearTimeout(timer)
+      }
+      await submitResolvedBatch(currentBatch)
+    } finally {
+      submitInFlight.current = false
+      setSubmitting(false)
+    }
+  }
+
+  async function submitResolvedBatch(currentBatch: InspectionPanelSubmitQueueItem | null) {
+    if (!task || !token) return
     if (currentBatch && currentBatch.status !== 'draft') {
-      setSubmitting(true)
       try {
         await processInspectionPanelSubmitQueue(token, String(user?.id || ''))
         setBatchItem(await resolveCurrentBatch())
       } catch (e: any) {
         Alert.alert(t('common_error'), String(e?.message || '重试同步失败'))
-      } finally {
-        setSubmitting(false)
       }
       return
     }
@@ -1213,7 +1246,6 @@ export default function InspectionPanelScreen(props: Props) {
       focusValidationIssue(validationIssue)
       return
     }
-    setSubmitting(true)
     try {
       setShowValidationIssue(false)
       await persistDraft()
@@ -1264,8 +1296,6 @@ export default function InspectionPanelScreen(props: Props) {
     } catch (e: any) {
       Alert.alert(t('common_error'), String(e?.message || '提交失败'))
       setBatchItem(await resolveCurrentBatch())
-    } finally {
-      setSubmitting(false)
     }
   }
 
