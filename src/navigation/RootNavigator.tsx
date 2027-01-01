@@ -1,20 +1,28 @@
+import { pickTaskRouteIdFromNoticeData } from '../lib/noticeTaskTarget'
+import { exactFollowupRouteId } from '../lib/workTaskDetailPolicy'
+import { getFollowupWorkTask, rememberFollowupNavigationReceipt } from '../lib/api'
 import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, View } from 'react-native'
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
+import { appBottomTabStyle, renderAndroidBottomTabBar } from './AppBottomTabBar'
 import { Ionicons } from '@expo/vector-icons'
 import * as Notifications from 'expo-notifications'
 import Constants from 'expo-constants'
 import { useAuth } from '../lib/auth'
+import { getMediaCaptureUserId } from '../lib/mediaCaptureIdentity'
+import { useAppUpdateNotice } from '../components/AppUpdateNoticeProvider'
 import { useI18n } from '../lib/i18n'
-import { findWorkTaskItemByAnyId, getWorkTasksSnapshot } from '../lib/workTasksStore'
+import { findWorkTaskItemByAnyId, getWorkTasksSnapshot, requestWorkTasksRefresh } from '../lib/workTasksStore'
 import { getNoticesSnapshot, initNoticesStore, subscribeNotices } from '../lib/noticesStore'
 import { registerExpoPushToken } from '../lib/api'
 import { syncInboxNotifications } from '../lib/notificationInbox'
 import { getPushDeviceId, setRegisteredExpoPushToken } from '../lib/pushTokenStorage'
-import { isTaskManagerUser } from '../lib/roles'
-import type { CompanyGuideRole } from '../lib/api'
+import { isTaskInspectorUser, isTaskManagerUser, roleNamesOf } from '../lib/roles'
+import { navigationForWorkTaskEntry } from '../lib/workTaskActions'
+import { isPersonnelSettlementNoticeData } from '../lib/noticePresentation'
+import type { CompanyContentCategory, CompanyGuideRole } from '../lib/api'
 import LoginScreen from '../screens/LoginScreen'
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen'
 import TasksScreen from '../screens/tabs/TasksScreen'
@@ -28,6 +36,7 @@ import ProfileEditScreen from '../screens/me/ProfileEditScreen'
 import AccountScreen from '../screens/me/AccountScreen'
 import ChangePasswordScreen from '../screens/me/ChangePasswordScreen'
 import ExpenseCenterScreen from '../screens/me/ExpenseCenterScreen'
+import PersonnelSettlementScreen from '../screens/me/PersonnelSettlementScreen'
 import TaskDetailScreen from '../screens/tasks/TaskDetailScreen'
 import FeedbackFormScreen from '../screens/tasks/FeedbackFormScreen'
 import SuppliesFormScreen from '../screens/tasks/SuppliesFormScreen'
@@ -58,6 +67,28 @@ export type AppTabParamList = {
   Me: undefined
 }
 
+export type DayEndTargetRole = 'cleaning' | 'inspection'
+
+export type DayEndRoleStats = {
+  assigned: number
+  done: number
+  pending: number
+  activeRooms: string[]
+  doneRooms: string[]
+}
+
+export type DayEndOverviewUser = {
+  userId: string
+  userName: string
+  roles: DayEndTargetRole[]
+  roomCodes: string[]
+  complete: boolean | null
+  stats?: {
+    cleaning: DayEndRoleStats
+    inspection: DayEndRoleStats
+  }
+}
+
 const AuthStack = createNativeStackNavigator<AuthStackParamList>()
 const Tabs = createBottomTabNavigator<AppTabParamList>()
 const TasksStack = createNativeStackNavigator<TasksStackParamList>()
@@ -67,28 +98,28 @@ const MeStack = createNativeStackNavigator<MeStackParamList>()
 
 export type TasksStackParamList = {
   TasksList: undefined
-  TaskDetail: { id: string; action?: 'upload_key' | 'complete' }
-  InspectionPanel: { taskId: string }
-  InspectionComplete: { taskId: string; skipInspectionPhotos?: boolean }
-  CleaningSelfComplete: { taskId: string }
+  TaskDetail: { id: string; action?: 'upload_key' | 'complete'; workerRelatedDate?: string }
+  InspectionPanel: { taskId: string; sourceId?: string; readOnly?: boolean }
+  InspectionComplete: { taskId: string; sourceId?: string; skipInspectionPhotos?: boolean }
+  CleaningSelfComplete: { taskId: string; readOnly?: boolean }
   ManagerDailyTask: { taskId: string }
-  DayEndBackupKeys: { date: string; userId?: string; userName?: string; focus?: 'key' | 'dirty' | 'consumable' | 'reject'; taskRoomCodes?: string[]; overviewMode?: boolean; overviewUsers?: Array<{ userId: string; userName: string; roles: string[]; roomCodes: string[]; complete: boolean | null }> }
-  FeedbackForm: { taskId: string }
-  SuppliesForm: { taskId: string }
+  DayEndBackupKeys: { date: string; userId?: string; userName?: string; focus?: 'key' | 'dirty' | 'consumable' | 'reject'; taskRoomCodes?: string[]; targetRoles?: DayEndTargetRole[]; overviewMode?: boolean; overviewUsers?: DayEndOverviewUser[] }
+  FeedbackForm: { taskId: string; source?: 'inspection_panel_batch'; sourceTaskId?: string; readOnly?: boolean }
+  SuppliesForm: { taskId: string; readOnly?: boolean }
 }
 
 export type NoticesStackParamList = {
   NoticesList: undefined
   NoticeDetail: { id: string }
-  InfoCenterDetail: { kind: 'property' | 'secret' | 'task' | 'announcement' | 'guide' | 'warehouse_guide'; title: string; subtitle?: string; body?: string; contentRaw?: string | null; guideRole?: CompanyGuideRole | null; url?: string | null; copyText?: string | null; secretId?: string }
+  InfoCenterDetail: { kind: 'property' | 'secret' | 'task' | 'announcement' | 'guide' | 'warehouse_guide'; title: string; subtitle?: string; body?: string; contentRaw?: string | null; docCategory?: CompanyContentCategory | null; guideRole?: CompanyGuideRole | null; url?: string | null; copyText?: string | null; secretId?: string }
   TaskDetail: { id: string; action?: 'upload_key' | 'complete' }
-  InspectionPanel: { taskId: string }
-  InspectionComplete: { taskId: string; skipInspectionPhotos?: boolean }
-  CleaningSelfComplete: { taskId: string }
+  InspectionPanel: { taskId: string; sourceId?: string; readOnly?: boolean }
+  InspectionComplete: { taskId: string; sourceId?: string; skipInspectionPhotos?: boolean }
+  CleaningSelfComplete: { taskId: string; readOnly?: boolean }
   ManagerDailyTask: { taskId: string }
-  DayEndBackupKeys: { date: string; userId?: string; userName?: string; focus?: 'key' | 'dirty' | 'consumable' | 'reject'; taskRoomCodes?: string[]; overviewMode?: boolean; overviewUsers?: Array<{ userId: string; userName: string; roles: string[]; roomCodes: string[]; complete: boolean | null }> }
-  FeedbackForm: { taskId: string }
-  SuppliesForm: { taskId: string }
+  DayEndBackupKeys: { date: string; userId?: string; userName?: string; focus?: 'key' | 'dirty' | 'consumable' | 'reject'; taskRoomCodes?: string[]; targetRoles?: DayEndTargetRole[]; overviewMode?: boolean; overviewUsers?: DayEndOverviewUser[] }
+  FeedbackForm: { taskId: string; source?: 'inspection_panel_batch'; sourceTaskId?: string; readOnly?: boolean }
+  SuppliesForm: { taskId: string; readOnly?: boolean }
 }
 
 export type ContactsStackParamList = {
@@ -102,31 +133,68 @@ export type MeStackParamList = {
   Account: undefined
   ChangePassword: undefined
   ExpenseCenter: undefined
+  PersonnelSettlement: undefined
 }
 
-function pickTaskRouteIdFromNoticeData(data0: any) {
-  const data = data0 && typeof data0 === 'object' ? data0 : {}
-  const taskIds = Array.isArray((data as any).task_ids) ? (data as any).task_ids : []
-  const firstTaskId = String(taskIds[0] || '').trim()
-  if (firstTaskId) return firstTaskId
-  const taskId = String((data as any).task_id || '').trim()
-  if (taskId) return taskId
-  const entity = String((data as any).entity || '').trim()
-  const entityId = String((data as any).entityId || (data as any).entity_id || '').trim()
-  if ((entity === 'cleaning_task' || entity === 'work_task') && entityId) return entityId
-  return ''
+
+function pad2(value: number) {
+  return String(value).padStart(2, '0')
 }
 
-function resolveTaskNoticeNavigation(params: { taskRouteId: string; role: string }) {
-  const role = String(params.role || '').trim()
-  const task = findWorkTaskItemByAnyId(params.taskRouteId)
-  const isCleaningTask = String(task?.source_type || '').trim() === 'cleaning_tasks'
-  const isInspection = isCleaningTask && String(task?.task_kind || '').trim() === 'inspection'
-  const isManager = role === 'admin' || role === 'offline_manager' || role === 'customer_service'
-  const isInspector = role === 'cleaning_inspector' || role === 'cleaner_inspector'
-  if (isManager && isCleaningTask) return { screen: 'ManagerDailyTask', params: { taskId: params.taskRouteId } }
-  if (isInspector && isInspection) return { screen: 'InspectionPanel', params: { taskId: params.taskRouteId } }
-  return { screen: 'TaskDetail', params: { id: params.taskRouteId } }
+function formatDateKey(date: Date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function addDays(date: Date, days: number) {
+  const next = new Date(date)
+  next.setDate(next.getDate() + days)
+  return next
+}
+
+async function refreshWorkTasksForNotice(params: { token: string; user: any; taskRouteId: string; noticeData: any }) {
+  const userId = String(params.user?.id || '').trim()
+  if (!userId) return
+  const existingTask = findWorkTaskItemByAnyId(params.taskRouteId)
+  const view = isTaskManagerUser(params.user) ? 'all' : 'mine'
+  const exactId = exactFollowupRouteId(params.taskRouteId, existingTask)
+  if (exactId) {
+    try {
+      const result = await getFollowupWorkTask(params.token, exactId, view)
+      if (!result) return null
+      rememberFollowupNavigationReceipt(params.token, exactId, view, result)
+      return { ...result, date: String(result.work_record_date || result.scheduled_date || '').slice(0, 10) }
+    } catch (error: any) {
+      if (error?.code !== 'WORK_TASK_DETAIL_UNSUPPORTED') throw error
+    }
+  }
+  const baseDateRaw = String(params.noticeData?.date || params.noticeData?.task_date || existingTask?.scheduled_date || (existingTask as any)?.date || '').slice(0, 10)
+  const parsedBase = /^\d{4}-\d{2}-\d{2}$/.test(baseDateRaw) ? new Date(`${baseDateRaw}T00:00:00`) : new Date()
+  await requestWorkTasksRefresh({
+    token: params.token,
+    userId,
+    date_from: formatDateKey(addDays(parsedBase, -7)),
+    date_to: formatDateKey(addDays(parsedBase, view === 'all' ? 23 : 60)),
+    view,
+    mode: 'force',
+    reason: 'notification_task_navigation',
+  })
+  return undefined
+}
+
+function resolveTaskNoticeNavigation(params: { taskRouteId: string; user: any; noticeData?: any; exactTask?: Awaited<ReturnType<typeof refreshWorkTasksForNotice>> }) {
+  const roleNames = roleNamesOf(params.user)
+  const activeRole = String(params.user?.role || '').trim().toLowerCase()
+  if (params.exactTask === null) return null
+  const task = params.exactTask || findWorkTaskItemByAnyId(params.taskRouteId)
+  return navigationForWorkTaskEntry({
+    task,
+    fallbackTaskId: params.taskRouteId,
+    noticeData: params.noticeData,
+    roleNames,
+    activeRole,
+    isTaskManager: isTaskManagerUser(params.user),
+    isTaskInspector: isTaskInspectorUser(params.user),
+  }) || { screen: 'TaskDetail', params: { id: params.taskRouteId } }
 }
 
 function BootScreen() {
@@ -236,6 +304,7 @@ function MeStackNavigator() {
       <MeStack.Screen name="Account" component={AccountScreen} options={{ title: t('account_manage') }} />
       <MeStack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: '修改密码' }} />
       <MeStack.Screen name="ExpenseCenter" component={ExpenseCenterScreen} options={{ title: '支出录入' }} />
+      <MeStack.Screen name="PersonnelSettlement" component={PersonnelSettlementScreen} options={{ title: '费用结算' }} />
     </MeStack.Navigator>
   )
 }
@@ -265,16 +334,12 @@ function AppTabs() {
 
   return (
     <Tabs.Navigator
+      tabBar={Platform.OS === 'android' ? renderAndroidBottomTabBar : undefined}
       screenOptions={({ route }) => ({
         headerTitleAlign: 'center',
         tabBarActiveTintColor: '#2563EB',
         tabBarInactiveTintColor: '#9CA3AF',
-        tabBarStyle: {
-          height: Platform.OS === 'ios' ? 86 : 66,
-          paddingTop: 8,
-          paddingBottom: Platform.OS === 'ios' ? 26 : 10,
-          borderTopColor: '#EEF0F6',
-        },
+        tabBarStyle: appBottomTabStyle(Platform.OS),
         tabBarLabelStyle: { fontSize: 12, fontWeight: '700' },
         tabBarIcon: ({ color, size, focused }) => {
           const s = Math.max(20, Math.min(26, size))
@@ -328,6 +393,7 @@ function AppTabs() {
 export default function RootNavigator() {
   const { status, token, user } = useAuth()
   const navRef = useNavigationContainerRef<any>()
+  const { registerRestartNavigation } = useAppUpdateNotice()
   const pushAskedRef = useRef(false)
   const pushListenerRef = useRef<any>(null)
   const pushResponseListenerRef = useRef<any>(null)
@@ -340,6 +406,37 @@ export default function RootNavigator() {
     userRef.current = user
     if (status !== 'signedIn') pushAskedRef.current = false
   }, [status, token, user])
+
+  useEffect(() => registerRestartNavigation?.((destination) => {
+    const activeOwner = getMediaCaptureUserId()
+    if (statusRef.current !== 'signedIn' || !activeOwner || !navRef.isReady()) return
+    if (destination.screen === 'inspection') {
+      const activeUser = userRef.current
+      if (destination.ownerId !== activeOwner || String(activeUser?.id || '').trim() !== activeOwner) return
+      const snapshot = getWorkTasksSnapshot()
+      const ownerBucket = snapshot.bucketKey?.replace(/:\d{4}-\d{2}-\d{2}~\d{4}-\d{2}-\d{2}:(?:mine|all)$/, '')
+      const task = snapshot.ready && ownerBucket?.endsWith(`:${activeOwner}`) ? snapshot.items.find((item) =>
+        item.id === destination.taskId && item.source_type === 'cleaning_tasks' && item.task_kind === 'inspection',
+      ) : null
+      const exact = task && navigationForWorkTaskEntry({
+        task,
+        fallbackTaskId: destination.taskId,
+        roleNames: roleNamesOf(activeUser),
+        activeRole: String(activeUser?.role || '').trim().toLowerCase(),
+        isTaskManager: isTaskManagerUser(activeUser),
+        isTaskInspector: isTaskInspectorUser(activeUser),
+      })
+      if (exact && exact.screen === 'InspectionPanel' && !exact.params.readOnly && exact.params.taskId === destination.taskId) {
+        navRef.navigate('Tasks', exact)
+      } else {
+        navRef.navigate('Tasks', { screen: 'TasksList' })
+      }
+    } else if (destination.screen === 'settlement') {
+      navRef.navigate('Me', { screen: 'PersonnelSettlement' })
+    } else {
+      navRef.navigate('Tasks', { screen: 'TasksList' })
+    }
+  }), [navRef, registerRestartNavigation])
 
   async function registerForPush() {
     if (Platform.OS === 'android') {
@@ -418,7 +515,29 @@ export default function RootNavigator() {
             include: (notice) => shouldShowTaskNoticeForCurrentUser(notice.data, userRef.current),
           })
           const targetId = notices.find((notice) => String(notice.data?.event_id || notice.id) === eventId)?.id || ''
+          const taskRouteId = pickTaskRouteIdFromNoticeData(data)
+          let taskRoute: { screen: string; params: Record<string, any> } | null = null
+          if (taskRouteId) {
+            try {
+              const exactTask = await refreshWorkTasksForNotice({ token: tokenRef.current, user: userRef.current, taskRouteId, noticeData: data })
+              taskRoute = resolveTaskNoticeNavigation({ taskRouteId, user: userRef.current, noticeData: data, exactTask }) as any
+            } catch {
+              // Keep the legacy route fallback for ordinary notices. For a
+              // known exact follow-up, never route using stale action data.
+              if (!exactFollowupRouteId(taskRouteId, findWorkTaskItemByAnyId(taskRouteId))) {
+                taskRoute = resolveTaskNoticeNavigation({ taskRouteId, user: userRef.current, noticeData: data }) as any
+              }
+            }
+          }
           if (navRef.isReady()) {
+            if (isPersonnelSettlementNoticeData(data)) {
+              navRef.navigate('Me', { screen: 'PersonnelSettlement' } as any)
+              return
+            }
+            if (taskRoute) {
+              navRef.navigate('Notices', { screen: taskRoute.screen, params: taskRoute.params } as any)
+              return
+            }
             navRef.navigate('Notices', { screen: 'NoticesList' } as any)
             if (targetId) setTimeout(() => {
               try {

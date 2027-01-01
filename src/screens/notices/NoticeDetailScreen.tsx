@@ -1,15 +1,24 @@
+import { pickTaskRouteIdFromNoticeData } from '../../lib/noticeTaskTarget'
+import { exactFollowupRouteId } from '../../lib/workTaskDetailPolicy'
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { Ionicons } from '@expo/vector-icons'
 import { hairline, moderateScale } from '../../lib/scale'
 import { getNoticesSnapshot, initNoticesStore, markNoticeRead, subscribeNotices, type Notice } from '../../lib/noticesStore'
-import { getPresentedNotice } from '../../lib/noticePresentation'
+import { layoutTokens } from '../../lib/theme'
+import { getPresentedNotice, isPersonnelSettlementNoticeData } from '../../lib/noticePresentation'
+import CleaningMediaImage from '../../components/CleaningMediaImage'
+import CleaningMediaPreview from '../../components/CleaningMediaPreview'
+import { isNoticeMediaReferenceEligible, resolveNoticeMediaContext } from '../../lib/noticeMedia'
 import type { NoticesStackParamList } from '../../navigation/RootNavigator'
 import { useI18n } from '../../lib/i18n'
-import { API_BASE_URL } from '../../config/env'
-import { getAuthToken } from '../../lib/authStorage'
-import { markInboxNotificationsRead } from '../../lib/api'
+import { getAuthToken, getStoredUser } from '../../lib/authStorage'
+import { getFollowupWorkTask, markInboxNotificationsRead, rememberFollowupNavigationReceipt } from '../../lib/api'
+import { isTaskManagerUser, roleNamesOf } from '../../lib/roles'
+import { findWorkTaskItemByAnyId, requestWorkTasksRefresh } from '../../lib/workTasksStore'
+import { actionDisabledReasonText, navigationForWorkTaskEntry, preferredNoticeActionForTask } from '../../lib/workTaskActions'
+import AppButton from '../../components/ui/AppButton'
 
 type Props = NativeStackScreenProps<NoticesStackParamList, 'NoticeDetail'>
 
@@ -18,24 +27,6 @@ function formatTime(iso: string) {
   if (!Number.isFinite(d.getTime())) return '--/-- --:--'
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-function normalizeBase(base: string) {
-  return String(base || '').trim().replace(/\/+$/g, '')
-}
-
-function toAbsoluteUrl(rawUrl: any) {
-  const s0 = String(rawUrl ?? '').trim()
-  if (!s0) return ''
-  if (/^https?:\/\//i.test(s0)) return s0
-  if (s0.startsWith('//')) return `https:${s0}`
-  const base = normalizeBase(API_BASE_URL)
-  const stripAuth = base.replace(/\/auth\/?$/g, '')
-  const stripApi = stripAuth.replace(/\/api\/?$/g, '')
-  const root = stripApi || stripAuth || base
-  if (!root) return s0
-  if (s0.startsWith('/')) return `${root}${s0}`
-  return s0
 }
 
 function stripUrlLines(text: string) {
@@ -54,7 +45,7 @@ function parseNoticeDetails(text: string) {
     .map((line) => String(line || '').trim())
     .filter(Boolean)
 
-  const fields: Array<{ label: string; value: string }> = []
+  const fields: { label: string; value: string }[] = []
   const notes: string[] = []
 
   for (const line of lines) {
@@ -71,6 +62,21 @@ function parseNoticeDetails(text: string) {
   return { fields, notes: notes.join('\n').trim() }
 }
 
+function pad2(value: number) {
+  return String(value).padStart(2, '0')
+}
+
+function formatDateKey(date: Date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function addDays(date: Date, days: number) {
+  const next = new Date(date)
+  next.setDate(next.getDate() + days)
+  return next
+}
+
+
 export default function NoticeDetailScreen(props: Props) {
   const { t } = useI18n()
   const id = props.route.params.id
@@ -78,6 +84,8 @@ export default function NoticeDetailScreen(props: Props) {
   const [viewerUrl, setViewerUrl] = useState<string | null>(null)
   const [storeReady, setStoreReady] = useState(false)
   const [rawNotice, setRawNotice] = useState<Notice | null>(null)
+  const [mediaToken, setMediaToken] = useState<string | null>(null)
+  const [openingTask, setOpeningTask] = useState(false)
 
   useLayoutEffect(() => {
     props.navigation.setOptions({
@@ -117,12 +125,14 @@ export default function NoticeDetailScreen(props: Props) {
     ;(async () => {
       await initNoticesStore()
       if (!alive) return
+      const token = await getAuthToken().catch(() => null)
+      if (!alive) return
+      setMediaToken(token || null)
       update()
       setStoreReady(true)
       unsub = subscribeNotices(update)
       await markNoticeRead(id)
       try {
-        const token = await getAuthToken()
         const current = getNoticesSnapshot().items.find((item) => item.id === id) || null
         const serverId = String((current as any)?.data?._server_id || '').trim()
         if (token && serverId) await markInboxNotificationsRead(String(token), { ids: [serverId] })
@@ -165,6 +175,84 @@ export default function NoticeDetailScreen(props: Props) {
   const targetUserId = String((notice as any)?.data?.target_user_id || '').trim()
   const targetUserName = String((notice as any)?.data?.target_user_name || '').trim()
   const canOpenDayEnd = action === 'open_day_end_handover' && !!targetDate
+  const canOpenPersonnelSettlement = isPersonnelSettlementNoticeData((notice as any)?.data)
+  const noticeData = (rawNotice as any)?.data || (notice as any)?.data || {}
+  const noticeMedia = resolveNoticeMediaContext(noticeData)
+  const displayImages = noticeMedia ? imgs.filter((reference) => isNoticeMediaReferenceEligible(noticeData, reference)) : []
+  const taskRouteId = pickTaskRouteIdFromNoticeData(noticeData)
+  const canOpenTask = !!taskRouteId && !canOpenDayEnd
+
+  function renderNoticeMediaImage(reference: string) {
+    if (!noticeMedia || !mediaToken) return <View style={styles.image} />
+    return <CleaningMediaImage testID={`${noticeMedia.testIdPrefix}-image`} token={mediaToken} remoteReference={reference} {...noticeMedia.access} variant="thumbnail" style={styles.image} />
+  }
+
+  async function openRelatedTask() {
+    if (!taskRouteId || openingTask) return
+    setOpeningTask(true)
+    try {
+      const token = await getAuthToken()
+      const storedUser = await getStoredUser()
+      const userId = String(storedUser?.id || '').trim()
+      const existingTask = findWorkTaskItemByAnyId(taskRouteId)
+      const baseDateRaw = String((noticeData as any)?.date || (noticeData as any)?.task_date || existingTask?.scheduled_date || (existingTask as any)?.date || '').slice(0, 10)
+      const parsedBase = /^\d{4}-\d{2}-\d{2}$/.test(baseDateRaw) ? new Date(`${baseDateRaw}T00:00:00`) : new Date()
+      const view = isTaskManagerUser(storedUser) ? 'all' : 'mine'
+      const exactId = exactFollowupRouteId(taskRouteId, existingTask)
+      let exactTask = null
+      if (token && userId && exactId) {
+        try {
+          const result = await getFollowupWorkTask(token, exactId, view)
+          if (!result) {
+            Alert.alert('任务不可查看', '任务不存在或你已没有查看权限。')
+            return
+          }
+          exactTask = { ...result, date: String(result.work_record_date || result.scheduled_date || '').slice(0, 10) }
+          rememberFollowupNavigationReceipt(token, exactId, view, result)
+        } catch (error: any) {
+          if (error?.code !== 'WORK_TASK_DETAIL_UNSUPPORTED') throw error
+        }
+      }
+      if (!exactTask && token && userId) {
+        await requestWorkTasksRefresh({
+          token,
+          userId,
+          date_from: formatDateKey(addDays(parsedBase, -7)),
+          date_to: formatDateKey(addDays(parsedBase, view === 'all' ? 23 : 60)),
+          view,
+          mode: 'force',
+          reason: 'notice_detail_task_navigation',
+        })
+      }
+      const task = exactTask || findWorkTaskItemByAnyId(taskRouteId) || existingTask
+      const activeRole = String((storedUser as any)?.role || '').trim().toLowerCase()
+      if (!task) {
+        props.navigation.navigate('TaskDetail', { id: taskRouteId })
+        return
+      }
+      const roleNames = roleNamesOf(storedUser)
+      const preferredAction = preferredNoticeActionForTask(task, noticeData, {
+        roleNames,
+        activeRole,
+      })
+      const route = navigationForWorkTaskEntry({
+        task,
+        fallbackTaskId: taskRouteId,
+        noticeData,
+        roleNames,
+        activeRole,
+        isTaskManager: isTaskManagerUser(storedUser),
+      }) || { screen: 'TaskDetail' as const, params: { id: task.id } }
+      if (route.screen === 'TaskDetail' && preferredAction && !preferredAction.enabled) {
+        Alert.alert('暂不可操作', actionDisabledReasonText(preferredAction.disabled_reason || '任务已不可执行'))
+      }
+      props.navigation.navigate(route.screen as any, route.params as any)
+    } catch (e: any) {
+      Alert.alert('刷新失败', String(e?.message || '无法刷新任务，请稍后再试'))
+    } finally {
+      setOpeningTask(false)
+    }
+  }
 
   return (
     <>
@@ -193,9 +281,9 @@ export default function NoticeDetailScreen(props: Props) {
             </View>
           ) : null}
 
-          {!imagesAtBottom && imgs.length ? (
+          {!imagesAtBottom && displayImages.length ? (
             <View style={styles.imagesWrap}>
-              {imgs.map((u) => (
+              {displayImages.map((u) => (
                 <Pressable
                   key={u}
                   onPress={() => {
@@ -204,7 +292,7 @@ export default function NoticeDetailScreen(props: Props) {
                   }}
                   style={({ pressed }) => [styles.imagePress, pressed ? styles.pressed : null]}
                 >
-                  <Image source={{ uri: toAbsoluteUrl(u) }} style={styles.image} />
+                  {renderNoticeMediaImage(u)}
                 </Pressable>
               ))}
             </View>
@@ -227,11 +315,34 @@ export default function NoticeDetailScreen(props: Props) {
             </Pressable>
           ) : null}
 
-          {imagesAtBottom && imgs.length ? (
+          {canOpenPersonnelSettlement ? (
+            <AppButton
+              label="查看费用结算"
+              tone="outline"
+              onPress={() => {
+                const rootNav: any = props.navigation.getParent?.()?.getParent?.() || props.navigation.getParent?.()
+                rootNav?.navigate?.('Me', { screen: 'PersonnelSettlement' })
+              }}
+              fullWidth
+            />
+          ) : null}
+
+          {canOpenTask ? (
+            <Pressable
+              disabled={openingTask}
+              onPress={openRelatedTask}
+              style={({ pressed }) => [styles.actionBtn, pressed ? styles.pressed : null, openingTask ? styles.actionBtnDisabled : null]}
+            >
+              {openingTask ? <ActivityIndicator size="small" color="#2563EB" /> : <Ionicons name="open-outline" size={moderateScale(16)} color="#2563EB" />}
+              <Text style={styles.actionText}>{openingTask ? '刷新任务中...' : '查看任务'}</Text>
+            </Pressable>
+          ) : null}
+
+          {imagesAtBottom && displayImages.length ? (
             <View style={styles.photoSection}>
               <Text style={styles.noteLabel}>照片</Text>
               <View style={styles.imagesWrap}>
-              {imgs.map((u) => (
+              {displayImages.map((u) => (
                 <Pressable
                   key={u}
                   onPress={() => {
@@ -240,7 +351,7 @@ export default function NoticeDetailScreen(props: Props) {
                   }}
                   style={({ pressed }) => [styles.imagePress, pressed ? styles.pressed : null]}
                 >
-                  <Image source={{ uri: toAbsoluteUrl(u) }} style={styles.image} />
+                  {renderNoticeMediaImage(u)}
                 </Pressable>
               ))}
             </View>
@@ -268,9 +379,11 @@ export default function NoticeDetailScreen(props: Props) {
           <View style={styles.viewerTopRow} pointerEvents="none">
             <Text style={styles.viewerCloseText}>点击任意位置关闭</Text>
           </View>
-          {viewerUrl ? (
+          {viewerUrl && noticeMedia ? (
             <View style={{ flex: 1 }} pointerEvents="none">
-              <Image source={{ uri: toAbsoluteUrl(viewerUrl) }} style={styles.viewerImg} resizeMode="contain" />
+              {mediaToken
+                ? <CleaningMediaPreview testID={`${noticeMedia.testIdPrefix}-preview`} token={mediaToken} reference={viewerUrl} {...noticeMedia.access} style={styles.viewerImg} />
+                : <View style={styles.viewerImg} />}
             </View>
           ) : null}
         </Pressable>
@@ -304,7 +417,8 @@ const styles = StyleSheet.create({
   infoLabel: { color: '#64748B', fontSize: 12, fontWeight: '800' },
   infoValue: { marginTop: 6, color: '#111827', fontSize: 15, fontWeight: '900' },
   noteCard: { marginTop: 14, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: hairline(), borderColor: '#E5E7EB', padding: 12 },
-  actionBtn: { marginTop: 14, minHeight: 42, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: '#EFF6FF', borderWidth: hairline(), borderColor: '#BFDBFE', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  actionBtn: { marginTop: 14, minHeight: layoutTokens.button.height, paddingHorizontal: layoutTokens.button.horizontalPadding, paddingVertical: 0, borderRadius: layoutTokens.button.radius, backgroundColor: '#EFF6FF', borderWidth: hairline(), borderColor: '#BFDBFE', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: layoutTokens.button.gap },
+  actionBtnDisabled: { opacity: 0.65 },
   actionText: { color: '#2563EB', fontWeight: '900', textAlign: 'center' },
   noteLabel: { color: '#6B7280', fontSize: 12, fontWeight: '900' },
   photoSection: { marginTop: 14 },

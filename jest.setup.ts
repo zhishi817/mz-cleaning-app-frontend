@@ -1,3 +1,11 @@
+const testNetworkGuard = require('./scripts/jest-network-guard.cjs')
+beforeEach(() => {
+  testNetworkGuard.assertNoAttempts()
+  testNetworkGuard.resetFetch()
+})
+afterEach(() => testNetworkGuard.assertNoAttempts())
+afterAll(() => testNetworkGuard.assertNoAttempts())
+
 jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'))
 
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -9,6 +17,8 @@ jest.mock('@react-native-async-storage/async-storage', () => {
     getItem: jest.fn(async (key: string) => {
       return store.has(key) ? store.get(key)! : null
     }),
+    getAllKeys: jest.fn(async () => Array.from(store.keys())),
+    multiGet: jest.fn(async (keys: string[]) => keys.map((key) => [key, store.has(key) ? store.get(key)! : null])),
     removeItem: jest.fn(async (key: string) => {
       store.delete(key)
     }),

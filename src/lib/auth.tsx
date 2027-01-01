@@ -1,5 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { AppState } from 'react-native'
+import { setMediaCaptureSession, clearMediaCaptureSession, hasUnownedMediaDrafts } from './mediaCaptureIdentity'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, AppState } from 'react-native'
+import NetInfo from '@react-native-community/netinfo'
 import { forgotPasswordApi, loginApi, meApi, unregisterExpoPushToken } from './api'
 import { API_BASE_URL, LOCAL_LOGIN_ENABLED, LOCAL_LOGIN_PASSWORD, LOCAL_LOGIN_ROLE, LOCAL_LOGIN_USERNAME } from '../config/env'
 import {
@@ -17,8 +19,15 @@ import {
   type StoredUser,
 } from './authStorage'
 import { subscribeAuthInvalidated } from './authEvents'
+import { processCleaningConsumablesSubmitQueue } from './cleaningConsumablesSubmitQueue'
+import { processDayEndHandoverQueue } from './dayEndHandoverQueue'
+import { processInspectionMediaQueue, pruneExpiredInspectionMediaItems } from './inspectionMediaQueue'
+import { processInspectionPanelSubmitQueue } from './inspectionPanelSubmitQueue'
+import { processKeyUploadQueue } from './keyUploadQueue'
+import { runLocalMediaHousekeeping } from './localMediaHousekeeping'
+import { clearCleaningMediaCache, establishCleaningMediaCacheSession, runCleaningMediaCacheMaintenance } from './cleaningMediaCache'
 import { clearRegisteredExpoPushToken, getRegisteredExpoPushToken } from './pushTokenStorage'
-import { deactivateWorkTasksRealtime } from './workTasksStore'
+import { deactivateWorkTasksRealtime, establishWorkTasksSession } from './workTasksStore'
 
 type AuthStatus = 'booting' | 'signedOut' | 'signedIn'
 
@@ -54,11 +63,25 @@ export function AuthProvider(props: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('booting')
   const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<StoredUser | null>(null)
+  const legacyMediaNoticeUsers = useRef(new Set<string>())
+  useEffect(() => {
+    const userId = user?.id || ''
+    if (status !== 'signedIn' || !userId || legacyMediaNoticeUsers.current.has(userId)) return
+    let active = true
+    void hasUnownedMediaDrafts().then((present) => {
+      if (!active || !present) return
+      legacyMediaNoticeUsers.current.add(userId)
+      Alert.alert('旧版照片草稿已保留', '检测到旧版待核对的媒体记录，因缺少可靠的操作账号，已保留并暂停自动上传，未删除。请联系管理员核对原账号；不要重复拍摄或清理本机资料。新拍照片可正常继续。')
+    }).catch(() => {})
+    return () => { active = false }
+  }, [status, user?.id])
   const [isSigningIn, setIsSigningIn] = useState(false)
   const [authIssue, setAuthIssue] = useState<string | null>(null)
 
   const signOutInternal = useCallback(async (reason: 'manual' | 'session_expired' = 'manual') => {
+    clearMediaCaptureSession()
     deactivateWorkTasksRealtime()
+    await clearCleaningMediaCache()
     const currentToken = token
     try {
       const expoPushToken = await getRegisteredExpoPushToken()
@@ -84,8 +107,22 @@ export function AuthProvider(props: { children: React.ReactNode }) {
   }, [])
 
   const applySignedInState = useCallback(async (nextToken: string, nextUser: StoredUser) => {
+    await establishCleaningMediaCacheSession({
+      userId: nextUser.id,
+      role: nextUser.role,
+      roles: nextUser.roles,
+      permissions: nextUser.permissions,
+    })
     await setAuthToken(nextToken)
     await setStoredUser(nextUser)
+    establishWorkTasksSession({
+      token: nextToken,
+      userId: nextUser.id,
+      role: nextUser.role,
+      roles: nextUser.roles,
+      permissions: nextUser.permissions,
+    })
+    setMediaCaptureSession(nextUser.id, nextToken)
     setToken(nextToken)
     setUser(nextUser)
     setStatus('signedIn')
@@ -131,13 +168,17 @@ export function AuthProvider(props: { children: React.ReactNode }) {
       const t = await getAuthToken()
       const u = await getStoredUser()
       if (!t) {
-        deactivateWorkTasksRealtime()
+        clearMediaCaptureSession()
+      deactivateWorkTasksRealtime()
+        await clearCleaningMediaCache()
         setStatus('signedOut')
         return
       }
       if (t.startsWith('local:')) {
         if (!canUseLocalLogin()) {
-          deactivateWorkTasksRealtime()
+          clearMediaCaptureSession()
+      deactivateWorkTasksRealtime()
+          await clearCleaningMediaCache()
           await clearAuthToken()
           if (u) await clearStoredUser()
           setStatus('signedOut')
@@ -146,8 +187,20 @@ export function AuthProvider(props: { children: React.ReactNode }) {
         const username = u?.username || decodeURIComponent(t.split(':')[1] || '') || LOCAL_LOGIN_USERNAME
         const role = u?.role || LOCAL_LOGIN_ROLE
         const id = u?.id || `local:${username}`
-        const localUser = { id, username, role }
+        const localUser: StoredUser = { id, username, role }
         await setStoredUser(localUser)
+        await establishCleaningMediaCacheSession({
+          userId: localUser.id,
+          role: localUser.role,
+        })
+        establishWorkTasksSession({
+          token: t,
+          userId: localUser.id,
+          role: localUser.role,
+          roles: localUser.roles,
+          permissions: localUser.permissions,
+        })
+        setMediaCaptureSession(localUser.id, t)
         setToken(t)
         setUser(localUser)
         setStatus('signedIn')
@@ -161,7 +214,9 @@ export function AuthProvider(props: { children: React.ReactNode }) {
         if (!recovered) await signOutInternal('session_expired')
       }
     } catch {
+      clearMediaCaptureSession()
       deactivateWorkTasksRealtime()
+      await clearCleaningMediaCache()
       setStatus('signedOut')
     }
   }, [applySignedInState, signOutInternal, trySilentReauth])
@@ -181,7 +236,43 @@ export function AuthProvider(props: { children: React.ReactNode }) {
   }, [applySignedInState, status, token])
 
   useEffect(() => {
+    if (status !== 'signedIn' || !token) return
+    let cancelled = false
+    const runQueueMaintenance = async () => {
+      if (cancelled) return
+      try {
+        await pruneExpiredInspectionMediaItems()
+        await processInspectionMediaQueue(token)
+        await processInspectionPanelSubmitQueue(token, String(user?.id || ''))
+        await processCleaningConsumablesSubmitQueue(token, String(user?.username || '').trim())
+        await processKeyUploadQueue(token)
+        await processDayEndHandoverQueue(token)
+        await runLocalMediaHousekeeping()
+        void runCleaningMediaCacheMaintenance()
+      } catch {}
+    }
+    void runQueueMaintenance()
+    const netInfoUnsub = NetInfo.addEventListener((state) => {
+      if (cancelled) return
+      if (state.isConnected && state.isInternetReachable !== false) void runQueueMaintenance()
+    })
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void runQueueMaintenance()
+    })
+    return () => {
+      cancelled = true
+      try {
+        netInfoUnsub()
+      } catch {}
+      try {
+        appStateSub.remove()
+      } catch {}
+    }
+  }, [status, token, user?.id, user?.username])
+
+  useEffect(() => {
     return subscribeAuthInvalidated(() => {
+      clearMediaCaptureSession()
       deactivateWorkTasksRealtime()
       trySilentReauth().then((recovered) => {
         if (!recovered) signOutInternal('session_expired').catch(() => null)
@@ -196,11 +287,23 @@ export function AuthProvider(props: { children: React.ReactNode }) {
       setIsSigningIn(true)
       const username = normalizeUsername(params.username)
       if (canUseLocalLogin() && username.trim() === LOCAL_LOGIN_USERNAME && params.password === LOCAL_LOGIN_PASSWORD) {
-        const localUser = { id: `local:${username.trim()}`, username: username.trim(), role: LOCAL_LOGIN_ROLE }
+        const localUser: StoredUser = { id: `local:${username.trim()}`, username: username.trim(), role: LOCAL_LOGIN_ROLE }
         const localToken = localTokenFor(localUser.username)
+        await establishCleaningMediaCacheSession({
+          userId: localUser.id,
+          role: localUser.role,
+        })
         await setAuthToken(localToken)
         await setStoredUser(localUser)
         await clearRememberedLogin()
+        establishWorkTasksSession({
+          token: localToken,
+          userId: localUser.id,
+          role: localUser.role,
+          roles: localUser.roles,
+          permissions: localUser.permissions,
+        })
+        setMediaCaptureSession(localUser.id, localToken)
         setToken(localToken)
         setUser(localUser)
         setStatus('signedIn')

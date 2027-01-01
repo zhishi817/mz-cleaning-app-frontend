@@ -1,8 +1,13 @@
+import { getMediaCaptureUserId, assertMediaCaptureSession, guardMediaRequest } from './mediaCaptureIdentity'
 import { Directory, File, Paths } from 'expo-file-system'
-import { getJson, setJson } from './storage'
-import { uploadCleaningMedia, uploadDayEndHandover } from './api'
+import { getOwnedMediaJson as rawGetJson, setOwnedMediaJson as rawSetJson } from './mediaCaptureIdentity'
+import { compressImageForLocalStorage } from './imageCompression'
+import {  isRetryableApiError,uploadCleaningMedia as api_uploadCleaningMedia,uploadDayEndHandover as api_uploadDayEndHandover } from './api'
+import { cleaningMediaReference } from './cleaningMedia'
+import { isLocalMediaLocked, withLocalMediaLock } from './localMediaLocks'
 
 export type DayEndDraftPhoto = {
+  captured_by_user_id?: string
   id: string
   uri: string
   captured_at: string
@@ -32,20 +37,34 @@ export type DayEndHandoverDraft = {
 }
 
 const STORAGE_KEY = 'mzstay.day_end_handover_queue.v2'
-let processing = false
+type DayEndHandoverQueueProcessResult = { processed: number; remaining: number }
+let processingPromise: Promise<DayEndHandoverQueueProcessResult> | null = null
 
 function keyOf(userId: string, date: string) {
   return `${String(userId || '').trim()}::${String(date || '').slice(0, 10)}`
 }
 
+export function buildDayEndMediaUploadIdentity(params: {
+  user_id: string
+  date: string
+  prefix: string
+  media_id: string
+}) {
+  const userId = String(params.user_id || '').trim()
+  const date = String(params.date || '').slice(0, 10)
+  const prefix = String(params.prefix || '').trim()
+  const mediaId = String(params.media_id || '').trim()
+  return {
+    name: `${prefix}-${mediaId}.jpg`,
+    task_id: `day-end:${userId}:${date}`,
+    media_id: mediaId,
+  }
+}
+
 function isNetworkishError(e: any) {
-  const m = String(e?.message || e || '').toLowerCase()
-  if (!m) return false
-  if (m.includes('network request failed')) return true
-  if (m.includes('timeout')) return true
-  if (m.includes('timed out')) return true
-  if (m.includes('aborted')) return true
-  return false
+  if (isRetryableApiError(e)) return true
+  const code = String(e?.code || '').trim().toUpperCase()
+  return code === 'TIMEOUT' || code === 'NETWORK_ERROR'
 }
 
 async function loadAllDrafts(): Promise<Record<string, DayEndHandoverDraft>> {
@@ -62,8 +81,15 @@ async function ensurePersistedUri(sourceUri: string, prefix: string) {
   dir.create({ intermediates: true, idempotent: true })
   const name = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`
   const target = new File(dir, name)
-  new File(sourceUri).copy(target)
+  const preparedUri = await compressImageForLocalStorage(sourceUri, { maxWidth: 1800, quality: 0.72 })
+  new File(preparedUri || sourceUri).copy(target)
   return target.uri
+}
+
+function deleteLocalFile(uri: string) {
+  const localUri = String(uri || '').trim()
+  if (!localUri || /^https?:\/\//i.test(localUri) || isLocalMediaLocked(localUri)) return
+  try { new File(localUri).delete() } catch {}
 }
 
 function normalizeDraft(raw: any): DayEndHandoverDraft | null {
@@ -109,9 +135,7 @@ export async function clearDayEndHandoverDraft(userId: string, date: string) {
     ...((draft?.reject_items || []).flatMap((item) => item.photos || [])),
   ]
   for (const item of allPhotos) {
-    const localUri = String(item.uri || '').trim()
-    if (!localUri || /^https?:\/\//i.test(localUri)) continue
-    try { new File(localUri).delete() } catch {}
+    deleteLocalFile(item.uri)
   }
 }
 
@@ -123,6 +147,7 @@ export async function persistDayEndDraftPhoto(params: {
   captured_at: string
   watermark_text?: string
 }) {
+  if (!params.user_id || params.user_id !== getMediaCaptureUserId()) throw new Error('MEDIA_CAPTURE_OWNER_MISMATCH')
   const existing = (await getDayEndHandoverDraft(params.user_id, params.date)) || {
     user_id: String(params.user_id),
     date: String(params.date).slice(0, 10),
@@ -137,6 +162,7 @@ export async function persistDayEndDraftPhoto(params: {
   const localUri = await ensurePersistedUri(params.source_uri, params.bucket)
   const item: DayEndDraftPhoto = {
     id: `${params.bucket}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    captured_by_user_id: params.user_id,
     uri: localUri,
     captured_at: params.captured_at,
     uploaded_url: null,
@@ -156,15 +182,16 @@ export async function persistDayEndDraftPhoto(params: {
   return item
 }
 
-export async function processDayEndHandoverQueue(token: string) {
-  if (processing) return { processed: 0, remaining: 0 }
-  processing = true
-  try {
+export function processDayEndHandoverQueue(token: string): Promise<DayEndHandoverQueueProcessResult> {
+  assertMediaCaptureSession(token)
+  if (processingPromise) return processingPromise
+  queueSessionToken = token
+  const run = (async () => {
     const drafts = await loadAllDrafts()
     const entries = Object.entries(drafts)
     let processed = 0
 
-    const uploadItems = async (purpose: string, prefix: string, items: DayEndDraftPhoto[]) => {
+    const uploadItems = async (draft: DayEndHandoverDraft, purpose: string, prefix: string, items: DayEndDraftPhoto[]) => {
       const out: DayEndDraftPhoto[] = []
       for (const item of items || []) {
         if (item.uploaded_url) {
@@ -172,18 +199,29 @@ export async function processDayEndHandoverQueue(token: string) {
           continue
         }
         try {
-          const up = await uploadCleaningMedia(
+          const identity = buildDayEndMediaUploadIdentity({
+            user_id: draft.user_id,
+            date: draft.date,
+            prefix,
+            media_id: item.id,
+          })
+          const up = await withLocalMediaLock(item.uri, () => uploadCleaningMedia(
             token,
-            { uri: item.uri, name: `${prefix}-${item.id}.jpg`, mimeType: 'image/jpeg' },
+            { uri: item.uri, name: identity.name, mimeType: 'image/jpeg' },
             {
               purpose,
+              task_id: identity.task_id,
+              media_id: identity.media_id,
               captured_at: item.captured_at,
+              captured_by_user_id: item.captured_by_user_id || draft.user_id,
               watermark: item.watermark_text ? '1' : '',
               watermark_text: item.watermark_text || '',
             },
-          )
-          out.push({ ...item, uploaded_url: up.url })
+            { skipImageCompression: true },
+          ))
+          out.push({ ...item, uploaded_url: cleaningMediaReference(up) })
         } catch (e: any) {
+          assertMediaCaptureSession(token)
           if (isNetworkishError(e)) throw e
           out.push(item)
         }
@@ -195,13 +233,13 @@ export async function processDayEndHandoverQueue(token: string) {
       const draft = normalizeDraft(rawDraft)
       if (!draft) continue
       try {
-        const keyItems = await uploadItems('backup_key_return', 'key', draft.key_items || [])
-        const returnWashItems = await uploadItems('return_wash_linen', 'return-wash', draft.return_wash_items || [])
-        const warehouseKeyItems = await uploadItems('warehouse_key_return', 'warehouse-key', draft.warehouse_key_items || [])
-        const consumableItems = await uploadItems('remaining_consumables', 'consumables', draft.consumable_items || [])
+        const keyItems = await uploadItems(draft, 'backup_key_return', 'key', draft.key_items || [])
+        const returnWashItems = await uploadItems(draft, 'return_wash_linen', 'return-wash', draft.return_wash_items || [])
+        const warehouseKeyItems = await uploadItems(draft, 'warehouse_key_return', 'warehouse-key', draft.warehouse_key_items || [])
+        const consumableItems = await uploadItems(draft, 'remaining_consumables', 'consumables', draft.consumable_items || [])
         const rejectItems: DayEndRejectDraftItem[] = []
         for (const item of draft.reject_items || []) {
-          const photos = await uploadItems('reject_linen_return', `reject-${item.id}`, item.photos || [])
+          const photos = await uploadItems(draft, 'reject_linen_return', `reject-${item.id}`, item.photos || [])
           rejectItems.push({ ...item, photos })
         }
         const nextDraft: DayEndHandoverDraft = {
@@ -217,6 +255,8 @@ export async function processDayEndHandoverQueue(token: string) {
         if (nextDraft.pending_submit) {
           nextDraft.pending_submit = false
         }
+        drafts[k] = nextDraft
+        await saveAllDrafts(drafts)
 
         const payload = {
           date: nextDraft.date,
@@ -251,16 +291,40 @@ export async function processDayEndHandoverQueue(token: string) {
           continue
         }
 
-        drafts[k] = nextDraft
-        await saveAllDrafts(drafts)
       } catch (e: any) {
+          assertMediaCaptureSession(token)
         if (isNetworkishError(e)) break
       }
     }
 
     const latest = await loadAllDrafts()
     return { processed, remaining: Object.keys(latest).length }
-  } finally {
-    processing = false
-  }
+  })()
+  processingPromise = run
+  void run.then(
+    () => {
+      if (processingPromise === run) { processingPromise = null; queueSessionToken = null }
+    },
+    () => {
+      if (processingPromise === run) { processingPromise = null; queueSessionToken = null }
+    },
+  )
+  return run
+}
+
+const uploadCleaningMedia = guardMediaRequest(api_uploadCleaningMedia, true)
+const uploadDayEndHandover = guardMediaRequest(api_uploadDayEndHandover)
+
+
+let queueSessionToken: string | null = null
+function checkQueueSession() { if (queueSessionToken) assertMediaCaptureSession(queueSessionToken) }
+async function getJson<T>(key: string): Promise<T | null> {
+  checkQueueSession()
+  const result = await rawGetJson<T>(key)
+  checkQueueSession()
+  return result
+}
+async function setJson<T>(key: string, value: T) {
+  checkQueueSession()
+  return rawSetJson(key, value)
 }
