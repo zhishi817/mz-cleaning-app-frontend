@@ -154,7 +154,24 @@
 
 ### Release Attempts
 
-- None.
+#### RA-20270101-002
+
+- Repository: `mobile`
+- Selected CRLs: CRL-20261220-001, CRL-20261219-001, CRL-20261229-003, CRL-20261229-001, CRL-20270101-001
+- Selected CRL identities: mobile/CRL-20261220-001, mobile/CRL-20261219-001, mobile/CRL-20261229-003, mobile/CRL-20261229-001, mobile/CRL-20270101-001
+- Intended action: `push` only to the selected feature branch
+- Branch: `codex/integrate-app-085-185-196-022-116-jan01`
+- Base: `origin/Dev@407999163bd148030eff51bb1837e08fb773ef60` fetched at 2027-01-01 16:49:15 AEDT via ls-remote
+- Candidate patch SHA-256: `046a1321cfe324e5ad1a27cf0a36b20ee50fbdedae53683f9d7c109369c152af`
+- Commit SHA: `33a3bd15ab5dd9502f153827e1b46ce62a0f65a0`
+- Dependencies: none
+- Required validation: `PASS` evidence: batch10-20270101/root-gates/paired-mobile.log and qa-supplies/receipt.md. Fast 167/167, Full 1197/1197, combined supplies 128/128. Pixel 8 API 35 synthetic joint scenario 1/1. Nine photos retained after reopening, automatic retry after one disconnect without a second confirmation, nine ownership matches. Manual retry covered by component regression only. No iOS device verification. MZ-022 covers button feedback only. MZ-116 protects new-photo ownership only. Original field incident causes and old-photo recovery remain unverified.
+- Shared-hunk review: `PASS` 13 paths, 80 non-ledger hunks. MZ-185 and MZ-116 share the supplies screen and its regression file. Existing assertions preserved. The five selected units also cover MZ-085 manager history, MZ-196 task date selection and MZ-022 inspection feedback.
+- Generated-file review: `PASS` no generated outputs, local runtime, credentials, media or native configuration in selected paths.
+- Technical state: `committed` locally. Feature branch push pending. No hosted CI result, PR, merge, deployment, build or OTA claimed.
+- User authorization: `approved-for-push` Miranda 2027-01-01 16:09 AEDT for the five selected App units on the feature branch only.
+- Independent review: `GO` fixed QA 2027-01-01 16:46:57 AEDT on frozen patch 9332e414419307f21e17e3da4dae0350ba550088db24ae6e6323e580d59401b4. Only three empty ledger headings were added before the content commit. Full-index non-ledger SHA-256 7a0ec701566b181c44e6f6d5e3455a9388444604243ae3c1dfbcefbbdc376618 unchanged.
+- Action conclusion: `GO`, blockers: none for the selected branch push subject to exact range audit. No PR, merge, release or OTA authorized.
 
 ## CRL-20261220-001 — MZ-085 show the manager-history temporary notice once
 
